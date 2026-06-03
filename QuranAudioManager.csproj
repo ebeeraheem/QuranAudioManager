@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>QuranAudioManager-4cc05548-a6d8-45e0-aef8-0a83b1ad9efd</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

@@ -19,28 +19,44 @@ Exit criteria:
 
 ## Phase 1 - Configuration and Local Storage
 
+Status: implemented.
+
 Purpose:
 
 Define the durable local shape before any network-heavy work begins.
 
-Planned work:
+Implemented work:
 
-- Add strongly typed options for:
+- Added strongly typed options for:
   - QuranicAudio base URL.
   - Local data root.
   - SQLite database path.
   - R2 bucket name, account ID, credentials, region, service URL, and key prefix.
   - Respectful scraping limits: request delay, max concurrency, retry count, and timeout.
-- Use user-secrets or local-only appsettings for credentials.
-- Keep all local payloads under a gitignored runtime root such as `data/`.
-- Store audio files separately from the SQLite database:
+- Added safe committed defaults in `appsettings.json`.
+- Added a `UserSecretsId` so R2 credentials can live in user-secrets.
+- Kept all local payloads under the gitignored default runtime root, `data/`.
+- Added startup validation for non-secret configuration.
+- Added local storage path resolution from the app content root.
+- Added startup directory creation for:
+  - `data/`
+  - `data/audio/`
+- Stored audio files separately from the SQLite database:
   - `data/audio/{normalized-reciter}/{surah-number}.{extension}`
   - `data/quran-audio-manager.db`
+- Expanded `GET /api/health` with non-secret runtime configuration and storage path information.
 
-Review questions:
+Resolved decisions:
 
-- Should the local runtime root default to `data/`, or to an absolute folder outside the repo?
-- Should R2 credentials reuse the existing `QuranUploader` secret names or move to new `QuranAudioManager` names?
+- The local runtime root defaults to repo-local `data/`.
+- R2 credentials use new `QuranAudioManager` configuration names under the `R2` section.
+- Phase 1 defines the SQLite database path only; EF Core, Dapper, or direct SQLite selection remains a Phase 2 decision.
+
+Exit criteria:
+
+- The app starts with safe defaults and without R2 credentials.
+- Runtime folders are created under the configured local data root.
+- Health output confirms resolved runtime paths and whether R2 credentials are configured without exposing secrets.
 
 ## Phase 2 - SQLite Schema and Repository Layer
 

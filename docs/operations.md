@@ -30,13 +30,34 @@ The project `.gitignore` excludes:
 
 Use user-secrets or local-only appsettings for:
 
-- R2 account ID.
-- R2 access key.
-- R2 secret key.
-- Bucket name.
-- Service URL if needed.
+- `R2:AccountId`
+- `R2:AccessKeyId`
+- `R2:SecretAccessKey`
+- `R2:BucketName`
+- `R2:ServiceUrl` if needed
 
 The app should never print credential values in logs, job events, or API responses.
+
+Example local setup:
+
+```powershell
+dotnet user-secrets set "R2:AccountId" "<account-id>"
+dotnet user-secrets set "R2:AccessKeyId" "<access-key-id>"
+dotnet user-secrets set "R2:SecretAccessKey" "<secret-access-key>"
+dotnet user-secrets set "R2:BucketName" "<bucket-name>"
+```
+
+`GET /api/health` reports whether credentials are configured, but it does not return credential values.
+
+## Runtime Paths
+
+Default local paths are:
+
+- `data/`
+- `data/audio/`
+- `data/quran-audio-manager.db`
+
+Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
 
 ## R2 Permissions Needed
 
