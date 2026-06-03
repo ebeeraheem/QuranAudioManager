@@ -62,11 +62,13 @@ Exit criteria:
 
 ## Phase 2 - SQLite Schema, Logging, and Job Infrastructure
 
+Status: implemented.
+
 Purpose:
 
 Make the app restart-safe and observable before network-heavy jobs are introduced.
 
-Planned tables:
+Implemented tables:
 
 - `Reciters`: site ID, display name, normalized name, source page URL, collection type, first seen timestamp.
 - `RecitationFiles`: reciter ID, surah number, surah name, duration text, source download URL, source extension, local path, validation status, remote status.
@@ -74,20 +76,27 @@ Planned tables:
 - `Jobs`: app job ID, Hangfire job ID, job type, status, counters, created/started/completed timestamps.
 - `JobEvents`: job ID, timestamp, severity, message.
 
-Planned approach:
+Implemented approach:
 
-- Prefer EF Core with SQLite if we want migrations and model clarity.
-- Prefer Dapper or raw SQLite only if we want a very small dependency surface.
-- Add Serilog as the structured logging provider.
-- Add Hangfire as the background job runner.
-- Choose Hangfire storage alongside the SQLite/data-access decision so job execution state is durable.
-- Keep Hangfire execution state separate from app-level `Jobs` and `JobEvents`.
-- Keep Hangfire Dashboard disabled, local-only, or protected until an explicit auth decision is made.
+- Added EF Core with SQLite and an initial migration.
+- Added Serilog as the structured logging provider.
+- Added Hangfire as the background job runner.
+- Configured Hangfire to use the same SQLite database as app data.
+- Kept Hangfire execution state separate from app-level `Jobs` and `JobEvents`.
+- Kept Hangfire Dashboard disabled by default.
 
-Review question:
+Resolved decisions:
 
-- Do you prefer EF Core migrations, or a lighter direct SQLite repository?
-- Should Hangfire use the same SQLite database as app data, or a separate SQLite database under `data/`?
+- Use EF Core migrations for schema clarity.
+- Use the configured app SQLite database for Hangfire storage.
+- Do not use the repository pattern. EF Core already provides repository and unit-of-work behavior through `DbContext` and `DbSet`.
+- Application services should inject and use `QuranAudioManagerDbContext` directly.
+
+Exit criteria:
+
+- The project builds with Serilog, Hangfire, EF Core SQLite, and the initial schema migration.
+- The app can apply database migrations at startup.
+- Hangfire is configured against the same database path reported by health.
 
 ## Phase 3 - R2 Inventory
 

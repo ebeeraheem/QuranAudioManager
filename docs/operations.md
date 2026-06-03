@@ -83,7 +83,13 @@ Hangfire should handle:
 
 The app should still store user-facing job summaries and events in SQLite. Hangfire's internal job state should not replace the app-level `Jobs` and `JobEvents` reporting model.
 
+Hangfire uses the same SQLite database as app data:
+
+- `data/quran-audio-manager.db`
+
 The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
+
+Persistence services should use EF Core `DbContext` directly. Do not add repository or unit-of-work wrappers around EF Core.
 
 ## R2 Permissions Needed
 
@@ -122,8 +128,6 @@ QuranicAudio says files may be downloaded and used for personal use free of char
 
 - Confirm project name: `QuranAudioManager`.
 - Confirm local data root.
-- Confirm SQLite approach: EF Core or lightweight SQLite access.
-- Confirm whether Hangfire uses the app SQLite database or a separate SQLite database under `data/`.
 - Confirm R2 key prefix remains `quran`.
 - Confirm normalized reciter naming policy.
 - Confirm whether to include partial reciters automatically.

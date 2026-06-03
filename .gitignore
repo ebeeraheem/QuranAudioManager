@@ -6,7 +6,9 @@ obj/
 *.suo
 
 # Runtime data and large audio payloads
-/data/
+/[d]ata/
+!/Data/
+!/Data/**
 /downloads/
 /output/
 /staging/

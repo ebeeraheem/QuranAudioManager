@@ -19,6 +19,8 @@ Minimal API endpoints should stay thin:
 - Return database-backed summaries.
 - Avoid doing long-running work inline during the HTTP request.
 
+Application services should use `QuranAudioManagerDbContext` directly for persistence. Do not add a repository abstraction over EF Core.
+
 ### Job Runner
 
 Long-running work should run as Hangfire background jobs:
