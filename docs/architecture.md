@@ -109,8 +109,8 @@ Responsible for uploading only approved files:
 ```text
 QuranAudioManager/
   docs/
+  quran-audio-manager.db          # gitignored
   data/                         # gitignored
-    quran-audio-manager.db
     audio/
       mishari-rashid-al-afasy/
         001.mp3

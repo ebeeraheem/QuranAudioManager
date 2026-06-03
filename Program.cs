@@ -18,17 +18,19 @@ try
         .ReadFrom.Configuration(context.Configuration)
         .ReadFrom.Services(services)
         .Enrich.FromLogContext());
-
+    
     builder.Services.AddOpenApi();
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen();
     builder.Services.AddQuranAudioManagerOptions(builder.Configuration);
     builder.Services.AddSingleton<ILocalStoragePaths, LocalStoragePaths>();
-    builder.Services.AddHostedService<RuntimeStorageInitializer>();
     builder.Services.AddQuranAudioManagerDatabase();
     builder.Services.AddQuranAudioManagerHangfire();
 
     var app = builder.Build();
+    
+    var localStoragePaths = app.Services.GetRequiredService<ILocalStoragePaths>();
+    localStoragePaths.ValidateRuntimeFilesAndDirectories();
 
     if (app.Environment.IsDevelopment())
     {
@@ -47,7 +49,6 @@ try
 
     app.MapGet("/api/health", (
         IHostEnvironment environment,
-        ILocalStoragePaths localStoragePaths,
         IOptions<QuranicAudioOptions> quranicAudioOptions,
         IOptions<R2Options> r2Options,
         IOptions<HangfireOptions> endpointHangfireOptions) =>

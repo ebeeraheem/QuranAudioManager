@@ -8,5 +8,5 @@ public sealed class StorageOptions
 
     public string AudioRoot { get; init; } = "data/audio";
 
-    public string DatabasePath { get; init; } = "data/quran-audio-manager.db";
+    public string DatabasePath { get; init; } = "quran-audio-manager.db";
 }

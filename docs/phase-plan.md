@@ -38,9 +38,10 @@ Implemented work:
 - Kept all local payloads under the gitignored default runtime root, `data/`.
 - Added startup validation for non-secret configuration.
 - Added local storage path resolution from the app content root.
-- Added startup directory creation for:
+- Replaced startup directory creation with a fail-fast runtime storage check for:
   - `data/`
   - `data/audio/`
+  - `quran-audio-manager.db`
 - Stored audio files separately from the SQLite database:
   - `data/audio/{normalized-reciter}/{surah-number}.{extension}`
   - `quran-audio-manager.db`
@@ -57,7 +58,7 @@ Resolved decisions:
 Exit criteria:
 
 - The app starts with safe defaults and without R2 credentials.
-- Runtime folders are created under the configured local data root.
+- Runtime paths are validated at startup without creating directories or database files.
 - Health output confirms resolved runtime paths and whether R2 credentials are configured without exposing secrets.
 
 ## Phase 2 - SQLite Schema, Logging, and Job Infrastructure

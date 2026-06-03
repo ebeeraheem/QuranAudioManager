@@ -55,11 +55,13 @@ Default local paths are:
 
 - `data/`
 - `data/audio/`
-- `data/quran-audio-manager.db`
+- `quran-audio-manager.db`
 
 Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
 
 Runtime data uses lowercase `data/`. Source files for EF Core live under `Persistence/` to avoid case-insensitive `Data`/`data` confusion on Windows.
+
+The app validates runtime paths at startup and fails fast if they are missing or unusable. It does not create runtime directories or database files automatically.
 
 ## Logging
 
@@ -87,7 +89,7 @@ The app should still store user-facing job summaries and events in SQLite. Hangf
 
 Hangfire uses the same SQLite database as app data:
 
-- `data/quran-audio-manager.db`
+- `quran-audio-manager.db`
 
 The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
 
