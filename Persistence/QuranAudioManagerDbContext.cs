@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using QuranAudioManager.Domain;
 
-namespace QuranAudioManager.Data;
+namespace QuranAudioManager.Persistence;
 
 public sealed class QuranAudioManagerDbContext(DbContextOptions<QuranAudioManagerDbContext> options) : DbContext(options)
 {

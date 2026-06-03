@@ -59,6 +59,8 @@ Default local paths are:
 
 Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
 
+Runtime data uses lowercase `data/`. Source files for EF Core live under `Persistence/` to avoid case-insensitive `Data`/`data` confusion on Windows.
+
 ## Logging
 
 The app should use Serilog for structured application logs.
@@ -90,6 +92,18 @@ Hangfire uses the same SQLite database as app data:
 The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
 
 Persistence services should use EF Core `DbContext` directly. Do not add repository or unit-of-work wrappers around EF Core.
+
+## Database Migrations
+
+Migrations may be generated with `dotnet ef migrations add`, but the app must not apply migrations or otherwise update the database at startup.
+
+Database updates are manual review steps:
+
+- Generate the migration.
+- Review the generated migration.
+- Apply it manually only after review.
+
+Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup database update APIs from application startup code.
 
 ## R2 Permissions Needed
 

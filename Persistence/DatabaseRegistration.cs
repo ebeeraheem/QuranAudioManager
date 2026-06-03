@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using QuranAudioManager.Storage;
 
-namespace QuranAudioManager.Data;
+namespace QuranAudioManager.Persistence;
 
 public static class DatabaseRegistration
 {
@@ -18,8 +18,6 @@ public static class DatabaseRegistration
 
             options.UseSqlite(connectionString);
         });
-
-        services.AddHostedService<DatabaseInitializer>();
 
         return services;
     }

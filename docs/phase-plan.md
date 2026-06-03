@@ -43,7 +43,7 @@ Implemented work:
   - `data/audio/`
 - Stored audio files separately from the SQLite database:
   - `data/audio/{normalized-reciter}/{surah-number}.{extension}`
-  - `data/quran-audio-manager.db`
+  - `quran-audio-manager.db`
 - Expanded `GET /api/health` with non-secret runtime configuration and storage path information.
 
 Resolved decisions:
@@ -70,7 +70,7 @@ Make the app restart-safe and observable before network-heavy jobs are introduce
 
 Implemented tables:
 
-- `Reciters`: site ID, display name, normalized name, source page URL, collection type, first seen timestamp.
+- `Reciters`: site ID, display name, normalised name, source page URL, collection type, first seen timestamp.
 - `RecitationFiles`: reciter ID, surah number, surah name, duration text, source download URL, source extension, local path, validation status, remote status.
 - `RemoteObjects`: bucket, key, reciter name, surah number, size, ETag, last modified timestamp.
 - `Jobs`: app job ID, Hangfire job ID, job type, status, counters, created/started/completed timestamps.
@@ -84,6 +84,8 @@ Implemented approach:
 - Configured Hangfire to use the same SQLite database as app data.
 - Kept Hangfire execution state separate from app-level `Jobs` and `JobEvents`.
 - Kept Hangfire Dashboard disabled by default.
+- Added Swagger UI in development.
+- Moved EF Core source files under `Persistence/` so they do not collide with the runtime `data/` folder on case-insensitive file systems.
 
 Resolved decisions:
 
@@ -91,12 +93,14 @@ Resolved decisions:
 - Use the configured app SQLite database for Hangfire storage.
 - Do not use the repository pattern. EF Core already provides repository and unit-of-work behavior through `DbContext` and `DbSet`.
 - Application services should inject and use `QuranAudioManagerDbContext` directly.
+- Do not apply migrations or otherwise update the database at application startup. Generate migrations for review, then apply database updates manually.
 
 Exit criteria:
 
 - The project builds with Serilog, Hangfire, EF Core SQLite, and the initial schema migration.
-- The app can apply database migrations at startup.
+- The app does not apply database migrations at startup.
 - Hangfire is configured against the same database path reported by health.
+- Swagger UI is available in development.
 
 ## Phase 3 - R2 Inventory
 

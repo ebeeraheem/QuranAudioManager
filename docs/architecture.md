@@ -21,6 +21,8 @@ Minimal API endpoints should stay thin:
 
 Application services should use `QuranAudioManagerDbContext` directly for persistence. Do not add a repository abstraction over EF Core.
 
+EF Core migrations are generated for review and applied manually. The application must not update the database schema during startup.
+
 ### Job Runner
 
 Long-running work should run as Hangfire background jobs:

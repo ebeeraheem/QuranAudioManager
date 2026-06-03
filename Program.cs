@@ -2,8 +2,8 @@ using Hangfire;
 using Microsoft.Extensions.Options;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.Storage;
-using QuranAudioManager.Data;
 using QuranAudioManager.Jobs;
+using QuranAudioManager.Persistence;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -20,6 +20,8 @@ try
         .Enrich.FromLogContext());
 
     builder.Services.AddOpenApi();
+    builder.Services.AddEndpointsApiExplorer();
+    builder.Services.AddSwaggerGen();
     builder.Services.AddQuranAudioManagerOptions(builder.Configuration);
     builder.Services.AddSingleton<ILocalStoragePaths, LocalStoragePaths>();
     builder.Services.AddHostedService<RuntimeStorageInitializer>();
@@ -31,12 +33,14 @@ try
     if (app.Environment.IsDevelopment())
     {
         app.MapOpenApi();
+        app.UseSwagger();
+        app.UseSwaggerUI();
     }
 
     var hangfireOptions = app.Services.GetRequiredService<IOptions<HangfireOptions>>().Value;
     if (app.Environment.IsDevelopment() && hangfireOptions.DashboardEnabled)
     {
-        app.UseHangfireDashboard("/hangfire");
+        app.UseHangfireDashboard();
     }
 
     app.UseHttpsRedirection();
@@ -71,7 +75,8 @@ try
             Database = new
             {
                 Provider = "SQLite",
-                MigrationsEnabled = true
+                MigrationsAvailable = true,
+                AppliesMigrationsAtStartup = false
             },
             Hangfire = new
             {

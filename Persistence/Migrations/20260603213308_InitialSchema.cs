@@ -1,9 +1,9 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
-namespace QuranAudioManager.Data.Migrations
+namespace QuranAudioManager.Persistence.Migrations
 {
     /// <inheritdoc />
     public partial class InitialSchema : Migration
