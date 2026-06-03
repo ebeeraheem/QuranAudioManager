@@ -59,6 +59,32 @@ Default local paths are:
 
 Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
 
+## Logging
+
+The app should use Serilog for structured application logs.
+
+Logging rules:
+
+- Log operational diagnostics with structured properties, such as job ID, reciter name, surah number, and file ID.
+- Do not log credential values, signed URLs, secrets, or full secret-bearing configuration.
+- Keep Serilog operational logs separate from durable `JobEvents`.
+- Console logging is enough for early development.
+- If file logging is enabled, write logs under a gitignored runtime folder such as `data/logs/`.
+
+## Background Jobs
+
+The app should use Hangfire for background job scheduling and execution.
+
+Hangfire should handle:
+
+- Running long operations outside HTTP requests.
+- Retry behavior for transient failures.
+- Worker coordination and job execution state.
+
+The app should still store user-facing job summaries and events in SQLite. Hangfire's internal job state should not replace the app-level `Jobs` and `JobEvents` reporting model.
+
+The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
+
 ## R2 Permissions Needed
 
 The token should be able to:
@@ -92,11 +118,12 @@ QuranicAudio says files may be downloaded and used for personal use free of char
 - No aggressive crawling.
 - No repeated download of files already present.
 
-## Review Checklist Before Implementation
+## Remaining Review Checklist
 
 - Confirm project name: `QuranAudioManager`.
 - Confirm local data root.
 - Confirm SQLite approach: EF Core or lightweight SQLite access.
+- Confirm whether Hangfire uses the app SQLite database or a separate SQLite database under `data/`.
 - Confirm R2 key prefix remains `quran`.
 - Confirm normalized reciter naming policy.
 - Confirm whether to include partial reciters automatically.

@@ -51,6 +51,8 @@ Resolved decisions:
 - The local runtime root defaults to repo-local `data/`.
 - R2 credentials use new `QuranAudioManager` configuration names under the `R2` section.
 - Phase 1 defines the SQLite database path only; EF Core, Dapper, or direct SQLite selection remains a Phase 2 decision.
+- Serilog will be used for structured application logging.
+- Hangfire will be used for background job scheduling and execution.
 
 Exit criteria:
 
@@ -58,28 +60,34 @@ Exit criteria:
 - Runtime folders are created under the configured local data root.
 - Health output confirms resolved runtime paths and whether R2 credentials are configured without exposing secrets.
 
-## Phase 2 - SQLite Schema and Repository Layer
+## Phase 2 - SQLite Schema, Logging, and Job Infrastructure
 
 Purpose:
 
-Make the app restart-safe and observable before long jobs are introduced.
+Make the app restart-safe and observable before network-heavy jobs are introduced.
 
 Planned tables:
 
 - `Reciters`: site ID, display name, normalized name, source page URL, collection type, first seen timestamp.
 - `RecitationFiles`: reciter ID, surah number, surah name, duration text, source download URL, source extension, local path, validation status, remote status.
 - `RemoteObjects`: bucket, key, reciter name, surah number, size, ETag, last modified timestamp.
-- `Jobs`: job ID, job type, status, counters, created/started/completed timestamps.
+- `Jobs`: app job ID, Hangfire job ID, job type, status, counters, created/started/completed timestamps.
 - `JobEvents`: job ID, timestamp, severity, message.
 
 Planned approach:
 
 - Prefer EF Core with SQLite if we want migrations and model clarity.
 - Prefer Dapper or raw SQLite only if we want a very small dependency surface.
+- Add Serilog as the structured logging provider.
+- Add Hangfire as the background job runner.
+- Choose Hangfire storage alongside the SQLite/data-access decision so job execution state is durable.
+- Keep Hangfire execution state separate from app-level `Jobs` and `JobEvents`.
+- Keep Hangfire Dashboard disabled, local-only, or protected until an explicit auth decision is made.
 
 Review question:
 
 - Do you prefer EF Core migrations, or a lighter direct SQLite repository?
+- Should Hangfire use the same SQLite database as app data, or a separate SQLite database under `data/`?
 
 ## Phase 3 - R2 Inventory
 
@@ -93,6 +101,7 @@ Planned behavior:
 - Parse keys shaped like `quran/{normalized-reciter}/{001..114}.mp3`.
 - Store parsed object inventory in SQLite.
 - Mark unexpected keys separately instead of deleting or moving them.
+- Enqueue the inventory operation through Hangfire and return the app job summary.
 - Expose endpoints:
   - `POST /api/r2/inventory`
   - `GET /api/r2/inventory/reciters`
@@ -132,6 +141,7 @@ Planned behavior:
 - Extract direct download URLs, surah numbers, names, duration text, and source extension.
 - Upsert catalog data into SQLite.
 - Mark reciters as complete or partial based on discovered surahs.
+- Enqueue catalog sync through Hangfire and record durable job events.
 
 Endpoints:
 
@@ -159,6 +169,7 @@ Planned behavior:
 - Use bounded concurrency and retry with backoff.
 - Record every file status in SQLite.
 - Never overwrite a manually replaced file unless explicitly requested.
+- Enqueue download work through Hangfire.
 
 Endpoints:
 
@@ -225,6 +236,7 @@ Planned behavior:
 - Use key shape `quran/{normalized-reciter}/{surah-number}.mp3`.
 - Record uploaded, skipped, and failed counts.
 - Avoid bucket deletes or moves in this phase.
+- Enqueue upload work through Hangfire.
 
 Endpoints:
 

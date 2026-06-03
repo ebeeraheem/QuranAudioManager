@@ -21,7 +21,7 @@ Minimal API endpoints should stay thin:
 
 ### Job Runner
 
-Long-running work should run as background jobs:
+Long-running work should run as Hangfire background jobs:
 
 - R2 inventory sync.
 - QuranicAudio catalog sync.
@@ -29,7 +29,23 @@ Long-running work should run as background jobs:
 - Validate local files.
 - Upload ready files.
 
-Jobs should persist status and events in SQLite so app restarts do not erase progress.
+Hangfire should own job scheduling, execution, retries, and worker coordination. The app should still persist domain-level job summaries and events in SQLite so app restarts do not erase user-facing progress, counts, or audit details.
+
+The Hangfire dashboard should be disabled, local-only, or protected until authentication is intentionally added.
+
+### Logging
+
+Application logging should use Serilog for structured logs.
+
+Logging should:
+
+- Include useful job, reciter, surah, and file identifiers.
+- Avoid credential values, signed URLs, and secret-bearing configuration.
+- Keep operational logs separate from domain job events.
+- Support console logging during development.
+- Support file logging under the gitignored runtime data root if file logs are enabled later.
+
+Serilog is for operational diagnostics. `JobEvents` are for durable, user-facing workflow history.
 
 ### Catalog Scraper
 

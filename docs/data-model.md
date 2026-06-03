@@ -83,11 +83,14 @@ Parse statuses:
 
 ## Jobs
 
-Stores long-running operation state.
+Stores app-level long-running operation state.
+
+Hangfire will own scheduling, execution, retry, and worker state. This table should store the user-facing workflow summary and link back to Hangfire when applicable.
 
 Fields:
 
 - `Id`
+- `HangfireJobId`
 - `Type`
 - `Status`
 - `RequestedReciterName`
@@ -118,7 +121,9 @@ Job statuses:
 
 ## JobEvents
 
-Stores job logs that survive restarts.
+Stores job workflow events that survive restarts.
+
+These are durable workflow events intended for API reports and manual review. Serilog remains the operational logging system for diagnostics.
 
 Fields:
 
