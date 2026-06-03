@@ -21,6 +21,11 @@ public static class OptionsRegistration
             .Validate(ValidateR2Options, "R2 configuration is invalid.")
             .ValidateOnStart();
 
+        services.AddOptions<HangfireOptions>()
+            .Bind(configuration.GetSection(HangfireOptions.SectionName))
+            .Validate(ValidateHangfireOptions, "Hangfire configuration is invalid.")
+            .ValidateOnStart();
+
         return services;
     }
 
@@ -47,5 +52,11 @@ public static class OptionsRegistration
     {
         return !string.IsNullOrWhiteSpace(options.KeyPrefix) &&
             !options.KeyPrefix.Contains('\\', StringComparison.Ordinal);
+    }
+
+    private static bool ValidateHangfireOptions(HangfireOptions options)
+    {
+        return options.WorkerCount > 0 &&
+            options.QueuePollInterval > TimeSpan.Zero;
     }
 }
