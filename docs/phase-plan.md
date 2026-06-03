@@ -1,0 +1,264 @@
+# Phase Plan
+
+## Phase 0 - Project Baseline
+
+Status: initialized.
+
+Scope:
+
+- Create a new .NET minimal API project named `QuranAudioManager`.
+- Remove template weather behavior.
+- Add a simple `/api/health` endpoint.
+- Add `.gitignore` entries for large local data folders and SQLite runtime files.
+- Add planning docs for review.
+
+Exit criteria:
+
+- Project builds from a clean restore.
+- No scraper, downloader, validator, or uploader behavior exists yet.
+
+## Phase 1 - Configuration and Local Storage
+
+Purpose:
+
+Define the durable local shape before any network-heavy work begins.
+
+Planned work:
+
+- Add strongly typed options for:
+  - QuranicAudio base URL.
+  - Local data root.
+  - SQLite database path.
+  - R2 bucket name, account ID, credentials, region, service URL, and key prefix.
+  - Respectful scraping limits: request delay, max concurrency, retry count, and timeout.
+- Use user-secrets or local-only appsettings for credentials.
+- Keep all local payloads under a gitignored runtime root such as `data/`.
+- Store audio files separately from the SQLite database:
+  - `data/audio/{normalized-reciter}/{surah-number}.{extension}`
+  - `data/quran-audio-manager.db`
+
+Review questions:
+
+- Should the local runtime root default to `data/`, or to an absolute folder outside the repo?
+- Should R2 credentials reuse the existing `QuranUploader` secret names or move to new `QuranAudioManager` names?
+
+## Phase 2 - SQLite Schema and Repository Layer
+
+Purpose:
+
+Make the app restart-safe and observable before long jobs are introduced.
+
+Planned tables:
+
+- `Reciters`: site ID, display name, normalized name, source page URL, collection type, first seen timestamp.
+- `RecitationFiles`: reciter ID, surah number, surah name, duration text, source download URL, source extension, local path, validation status, remote status.
+- `RemoteObjects`: bucket, key, reciter name, surah number, size, ETag, last modified timestamp.
+- `Jobs`: job ID, job type, status, counters, created/started/completed timestamps.
+- `JobEvents`: job ID, timestamp, severity, message.
+
+Planned approach:
+
+- Prefer EF Core with SQLite if we want migrations and model clarity.
+- Prefer Dapper or raw SQLite only if we want a very small dependency surface.
+
+Review question:
+
+- Do you prefer EF Core migrations, or a lighter direct SQLite repository?
+
+## Phase 3 - R2 Inventory
+
+Purpose:
+
+Know what already exists in the bucket before scraping or downloading anything.
+
+Planned behavior:
+
+- List objects under the configured key prefix, currently expected to be `quran/`.
+- Parse keys shaped like `quran/{normalized-reciter}/{001..114}.mp3`.
+- Store parsed object inventory in SQLite.
+- Mark unexpected keys separately instead of deleting or moving them.
+- Expose endpoints:
+  - `POST /api/r2/inventory`
+  - `GET /api/r2/inventory/reciters`
+  - `GET /api/r2/inventory/unmatched`
+
+Important note from exploration:
+
+- The old uploader stores objects as `quran/{normalized-reciter}/{surah}.mp3`.
+- My exploratory R2 list attempt found local secret keys, but the request returned `401 Unauthorized`. Before this phase can be verified, the active token needs list permission for the bucket.
+
+Exit criteria:
+
+- The app can report current reciters in R2 and available surahs per reciter without downloading anything.
+
+## Phase 4 - QuranicAudio Catalog Scrape
+
+Purpose:
+
+Discover the current public site catalog from source pages rather than relying on hard-coded slugs.
+
+Confirmed site observations:
+
+- The QuranicAudio homepage exposes reciter links.
+- Reciter pages expose direct `https://download.quranicaudio.com/quran/...` links per available surah.
+- Some collections are partial by design.
+- The sample pages were:
+  - `quran/8`: Ali Abdur-Rahman al-Huthaify, 114 downloads.
+  - `quran/170`: Farman Shawani, 114 downloads.
+  - `quran/119`: Muhammad Khaleel, 64 downloads.
+  - `quran/97`: Yasser ad-Dussary, 114 downloads.
+
+Planned behavior:
+
+- Fetch homepage.
+- Extract reciter IDs, display names, and page URLs.
+- Fetch each reciter page with a respectful delay and low concurrency.
+- Extract direct download URLs, surah numbers, names, duration text, and source extension.
+- Upsert catalog data into SQLite.
+- Mark reciters as complete or partial based on discovered surahs.
+
+Endpoints:
+
+- `POST /api/catalog/sync`
+- `GET /api/catalog/reciters`
+- `GET /api/catalog/reciters/{id}`
+- `GET /api/catalog/missing-from-r2`
+
+Exit criteria:
+
+- The app can compare QuranicAudio catalog entries against the R2 inventory and identify what is not yet in the bucket.
+
+## Phase 5 - Download Missing Audio
+
+Purpose:
+
+Download only files that are missing from R2 and not already present locally.
+
+Planned behavior:
+
+- Select candidates from the catalog/R2 comparison.
+- Store files under the gitignored local runtime root.
+- Preserve original source extension when downloading.
+- Skip existing non-empty local files.
+- Use bounded concurrency and retry with backoff.
+- Record every file status in SQLite.
+- Never overwrite a manually replaced file unless explicitly requested.
+
+Endpoints:
+
+- `POST /api/downloads`
+- `POST /api/reciters/{normalizedName}/downloads`
+- `GET /api/downloads/{jobId}`
+
+Exit criteria:
+
+- Missing files are downloaded locally, and failures are visible as data, not just logs.
+
+## Phase 6 - Local Audio Validation
+
+Purpose:
+
+Separate "downloaded" from "safe to upload".
+
+Validation rules:
+
+- Local file exists.
+- File length is greater than zero.
+- File extension is `.mp3`.
+- File has an MP3-compatible signature or recognizable MP3 frame/header.
+- Optional future check: duration can be read by a metadata library.
+
+Important constraint:
+
+- Do not convert files.
+- Do not repair files.
+- Do not rename or replace bad files automatically.
+- Mark bad files and let manual replacement happen outside the app.
+
+Statuses:
+
+- `Pending`
+- `ValidMp3`
+- `MissingLocalFile`
+- `EmptyFile`
+- `NonMp3Extension`
+- `InvalidMp3Header`
+- `UnreadableFile`
+
+Endpoints:
+
+- `POST /api/validation/run`
+- `GET /api/validation/issues`
+- `PATCH /api/files/{id}/manual-status`
+
+Exit criteria:
+
+- The app produces a clear list of files that need manual correction before upload.
+
+## Phase 7 - Upload Validated Missing Files
+
+Purpose:
+
+Upload only known-good local MP3 files that are absent from R2.
+
+Planned behavior:
+
+- Re-check object existence before upload.
+- Require validation status `ValidMp3`.
+- Upload with content type `audio/mpeg`.
+- Use key shape `quran/{normalized-reciter}/{surah-number}.mp3`.
+- Record uploaded, skipped, and failed counts.
+- Avoid bucket deletes or moves in this phase.
+
+Endpoints:
+
+- `POST /api/uploads`
+- `POST /api/reciters/{normalizedName}/uploads`
+- `GET /api/uploads/{jobId}`
+
+Exit criteria:
+
+- Valid local MP3 files are uploaded to R2, and the resulting remote inventory can be refreshed.
+
+## Phase 8 - Review Reports and Manual Workflow
+
+Purpose:
+
+Make the one-time manual correction work pleasant and hard to mess up.
+
+Planned reports:
+
+- Reciters missing from R2.
+- Partial reciters on source site.
+- Files downloaded but invalid.
+- Files missing locally.
+- Files ready to upload.
+- Files uploaded successfully.
+
+Possible endpoints:
+
+- `GET /api/reports/summary`
+- `GET /api/reports/issues`
+- `GET /api/reports/ready-to-upload`
+
+Exit criteria:
+
+- You can use the API to drive the manual fix-and-upload workflow without reading logs.
+
+## Phase 9 - Optional Cleanup Tools
+
+Purpose:
+
+Keep risky operations separate from the core workflow.
+
+Possible tools:
+
+- Move misplaced R2 objects, similar to the old `QuranAudioMoveService`.
+- Reconcile duplicate local files.
+- Export CSV reports.
+- Prune old job events.
+
+Guardrails:
+
+- No delete or move behavior should be added until explicitly reviewed.
+- Any destructive operation should have dry-run support.

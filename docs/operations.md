@@ -1,0 +1,82 @@
+# Operational Notes
+
+## Expected Workflow
+
+1. Configure R2 credentials and local runtime paths.
+2. Run R2 inventory.
+3. Run QuranicAudio catalog sync.
+4. Review reciters missing from R2.
+5. Download missing files locally.
+6. Run validation.
+7. Manually fix any invalid or missing files.
+8. Re-run validation.
+9. Upload only validated files.
+10. Refresh R2 inventory and review summary.
+
+## Git Safety
+
+Large files should never be committed.
+
+The project `.gitignore` excludes:
+
+- `data/`
+- `downloads/`
+- `output/`
+- `staging/`
+- SQLite runtime files
+- local appsettings and secret files
+
+## Credentials
+
+Use user-secrets or local-only appsettings for:
+
+- R2 account ID.
+- R2 access key.
+- R2 secret key.
+- Bucket name.
+- Service URL if needed.
+
+The app should never print credential values in logs, job events, or API responses.
+
+## R2 Permissions Needed
+
+The token should be able to:
+
+- List bucket objects.
+- Read object metadata.
+- Upload objects.
+
+Delete and move permissions are not needed for the main workflow.
+
+## Manual Fix Policy
+
+The app should report issues, not fix them.
+
+Examples:
+
+- Non-MP3 extension: mark it.
+- Empty file: mark it.
+- Corrupt MP3 header: mark it.
+- Missing file: mark it.
+
+Manual replacement can happen in the local data folder. After replacement, run validation again.
+
+## Source Site Policy Reminder
+
+QuranicAudio says files may be downloaded and used for personal use free of charge, but not for commercial purposes. The app should therefore be designed for respectful personal synchronization:
+
+- Low request concurrency.
+- Clear User-Agent.
+- Retry with backoff.
+- No aggressive crawling.
+- No repeated download of files already present.
+
+## Review Checklist Before Implementation
+
+- Confirm project name: `QuranAudioManager`.
+- Confirm local data root.
+- Confirm SQLite approach: EF Core or lightweight SQLite access.
+- Confirm R2 key prefix remains `quran`.
+- Confirm normalized reciter naming policy.
+- Confirm whether to include partial reciters automatically.
+- Confirm whether reports should be JSON only or also export CSV.

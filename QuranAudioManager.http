@@ -1,0 +1,6 @@
+@QuranAudioManager_HostAddress = http://localhost:5077
+
+GET {{QuranAudioManager_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

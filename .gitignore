@@ -1,0 +1,21 @@
+bin/
+obj/
+/.vs/
+/.idea/
+*.user
+*.suo
+
+# Runtime data and large audio payloads
+/data/
+/downloads/
+/output/
+/staging/
+/Logs/
+/logs/
+
+# Local-only configuration and credentials
+appsettings.*.local.json
+secrets.json
+*.db
+*.db-shm
+*.db-wal
