@@ -10,8 +10,10 @@ public static class JobEndpoints
         endpoints.MapGet("/api/jobs/{jobId:long}", async (
             long jobId,
             QuranAudioManagerDbContext dbContext,
+            ILoggerFactory loggerFactory,
             CancellationToken cancellationToken) =>
         {
+            var logger = loggerFactory.CreateLogger("QuranAudioManager.JobEndpoints");
             var job = await dbContext.Jobs
                 .AsNoTracking()
                 .Where(job => job.Id == jobId)
@@ -44,9 +46,16 @@ public static class JobEndpoints
                         })
                         .ToArray()
                 })
-                .SingleOrDefaultAsync(job => job.Id == jobId, cancellationToken);
+                .FirstOrDefaultAsync(cancellationToken);
 
-            return job is null ? Results.NotFound() : Results.Ok(job);
+            if (job is null)
+            {
+                logger.LogWarning("Job {JobId} was not found.", jobId);
+                return Results.NotFound();
+            }
+
+            logger.LogInformation("Returned job {JobId} with status {JobStatus}.", job.Id, job.Status);
+            return Results.Ok(job);
         })
         .WithName("GetJob")
         .WithSummary("Returns a persisted background job by id.");

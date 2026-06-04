@@ -18,7 +18,12 @@ public sealed class R2InventoryService(
 
     public async Task RunInventoryAsync(long jobId)
     {
-        var job = await dbContext.Jobs.SingleAsync(job => job.Id == jobId);
+        var job = await dbContext.Jobs.FirstOrDefaultAsync(job => job.Id == jobId);
+        if (job is null)
+        {
+            logger.LogError("R2 inventory job {JobId} was not found.", jobId);
+            return;
+        }
         
         if (job.Status != JobStatus.Queued)
         {
@@ -28,6 +33,12 @@ public sealed class R2InventoryService(
         
         job.Status = JobStatus.Running;
         job.StartedAtUtc = DateTimeOffset.UtcNow;
+
+        logger.LogInformation(
+            "R2 inventory job {JobId} started. Bucket: {BucketName}; Prefix: {KeyPrefix}.",
+            jobId,
+            _options.BucketName,
+            _options.KeyPrefix);
         
         dbContext.JobEvents.Add(new JobEvent
         {
@@ -42,11 +53,15 @@ public sealed class R2InventoryService(
             var listedObjects = await ListObjectsAsync(CancellationToken.None);
 
             job.TotalCount = listedObjects.Count;
+            logger.LogInformation(
+                "R2 inventory job {JobId} listed {ObjectCount} objects from R2.",
+                jobId,
+                listedObjects.Count);
 
             foreach (var parsedObject in listedObjects.Select(listedObject => ParseObject(listedObject, inventorySeenAtUtc)))
             {
                 var existing = await dbContext.RemoteObjects
-                    .SingleOrDefaultAsync(remoteObject =>
+                    .FirstOrDefaultAsync(remoteObject =>
                         remoteObject.BucketName == parsedObject.BucketName &&
                         remoteObject.Key == parsedObject.Key);
 
@@ -71,6 +86,7 @@ public sealed class R2InventoryService(
             });
 
             await dbContext.SaveChangesAsync();
+            logger.LogInformation("R2 inventory job {JobId} completed. Objects processed: {SucceededCount}.", jobId, job.SucceededCount);
         }
         catch (Exception exception)
         {

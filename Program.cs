@@ -53,11 +53,25 @@ try
     app.MapGet("/api/health", (
         IHostEnvironment environment,
         IOptions<QuranicAudioOptions> quranicAudioOptions,
-        IOptions<R2Options> r2Options) =>
+        IOptions<R2Options> r2Options,
+        ILoggerFactory loggerFactory) =>
     {
         var storage = localStoragePaths.GetRuntimePaths();
         var quranicAudio = quranicAudioOptions.Value;
         var r2 = r2Options.Value;
+        var r2CredentialsConfigured = r2.HasCredentials;
+        var r2BucketConfigured = !string.IsNullOrWhiteSpace(r2.BucketName);
+        var r2AccountConfigured = !string.IsNullOrWhiteSpace(r2.AccountId);
+        var r2ServiceUrlConfigured = !string.IsNullOrWhiteSpace(r2.ServiceUrl);
+
+        loggerFactory
+            .CreateLogger("QuranAudioManager.Health")
+            .LogInformation(
+                "Health check requested. Environment: {Environment}; R2BucketConfigured: {R2BucketConfigured}; R2AccountConfigured: {R2AccountConfigured}; R2CredentialsConfigured: {R2CredentialsConfigured}.",
+                environment.EnvironmentName,
+                r2BucketConfigured,
+                r2AccountConfigured,
+                r2CredentialsConfigured);
 
         return Results.Ok(new
         {
@@ -89,10 +103,10 @@ try
             R2 = new
             {
                 r2.KeyPrefix,
-                BucketConfigured = !string.IsNullOrWhiteSpace(r2.BucketName),
-                AccountConfigured = !string.IsNullOrWhiteSpace(r2.AccountId),
-                ServiceUrlConfigured = !string.IsNullOrWhiteSpace(r2.ServiceUrl),
-                CredentialsConfigured = r2.HasCredentials
+                BucketConfigured = r2BucketConfigured,
+                AccountConfigured = r2AccountConfigured,
+                ServiceUrlConfigured = r2ServiceUrlConfigured,
+                CredentialsConfigured = r2CredentialsConfigured
             }
         });
     })

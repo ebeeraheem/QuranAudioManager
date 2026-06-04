@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Collections.Concurrent;
 using HtmlAgilityPack;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -21,7 +22,24 @@ public sealed partial class QuranicAudioCatalogService(
 
     public async Task RunCatalogSyncAsync(long jobId)
     {
-        var job = await dbContext.Jobs.SingleAsync(job => job.Id == jobId);
+        var job = await dbContext.Jobs.FirstOrDefaultAsync(job => job.Id == jobId);
+        if (job is null)
+        {
+            logger.LogError("Catalog sync job {JobId} was not found.", jobId);
+            return;
+        }
+
+        if (job.Status != JobStatus.Queued)
+        {
+            logger.LogWarning(
+                "Catalog sync job {JobId} is in status {JobStatus} and cannot be started.",
+                jobId,
+                job.Status);
+            return;
+        }
+
+        logger.LogInformation("Catalog sync job {JobId} started.", jobId);
+
         job.Status = JobStatus.Running;
         job.StartedAtUtc = DateTimeOffset.UtcNow;
         dbContext.JobEvents.Add(new JobEvent
@@ -37,17 +55,32 @@ public sealed partial class QuranicAudioCatalogService(
             job.TotalCount = discoveredReciters.Count;
             await dbContext.SaveChangesAsync();
 
-            using var semaphore = new SemaphoreSlim(_options.CatalogPageConcurrency);
-            
-            var tasks = discoveredReciters.Select(async discoveredReciter =>
+            logger.LogInformation(
+                "Catalog sync job {JobId} discovered {ReciterCount} reciter links.",
+                jobId,
+                discoveredReciters.Count);
+
+            var reciterResults = new ConcurrentBag<ReciterSyncResult>();
+            await Parallel.ForEachAsync(
+                discoveredReciters,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = _options.CatalogPageConcurrency
+                },
+                async (discoveredReciter, cancellationToken) =>
             {
-            
-                await semaphore.WaitAsync();
                 try
                 {
-                    await Task.Delay(_options.RequestDelay);
-                    var catalog = await DiscoverReciterFilesAsync(discoveredReciter, CancellationToken.None);
-                    return ReciterSyncResult.Success(catalog);
+                    await Task.Delay(_options.RequestDelay, cancellationToken);
+                    var catalog = await DiscoverReciterFilesAsync(discoveredReciter, cancellationToken);
+                    reciterResults.Add(ReciterSyncResult.Success(catalog));
+
+                    logger.LogInformation(
+                        "Catalog sync job {JobId} discovered {FileCount} files for reciter {SourceSiteId} ({DisplayName}).",
+                        jobId,
+                        catalog.Files.Count,
+                        catalog.SourceSiteId,
+                        catalog.DisplayName);
                 }
                 catch (Exception exception)
                 {
@@ -57,17 +90,11 @@ public sealed partial class QuranicAudioCatalogService(
                         discoveredReciter.SourceSiteId,
                         discoveredReciter.DisplayName);
 
-                    return ReciterSyncResult.Failure(discoveredReciter, exception.Message);
-                }
-                finally
-                {
-                    semaphore.Release();
+                    reciterResults.Add(ReciterSyncResult.Failure(discoveredReciter, exception.Message));
                 }
             });
 
-            var reciterResults = await Task.WhenAll(tasks);
-
-            foreach (var reciterResult in reciterResults)
+            foreach (var reciterResult in reciterResults.OrderBy(result => result.Reciter.SourceSiteId))
             {
                 if (reciterResult.Catalog is null)
                 {
@@ -96,6 +123,13 @@ public sealed partial class QuranicAudioCatalogService(
             });
 
             await dbContext.SaveChangesAsync();
+
+            logger.LogInformation(
+                "Catalog sync job {JobId} finished with status {JobStatus}. Succeeded: {SucceededCount}; Failed: {FailedCount}.",
+                jobId,
+                job.Status,
+                job.SucceededCount,
+                job.FailedCount);
         }
         catch (Exception exception)
         {
@@ -119,12 +153,11 @@ public sealed partial class QuranicAudioCatalogService(
     {
         var html = await GetStringWithRetryAsync("/", cancellationToken);
         var document = LoadHtml(html);
+        var anchors = document.DocumentNode.SelectNodes("//a[@href]");
 
-        var reciters = document.DocumentNode
-            .SelectNodes("//a[@href]")
+        var reciters = anchors
             .Select(TryCreateDiscoveredReciter)
-            .Where(reciter => reciter is not null)
-            .Select(reciter => reciter!)
+            .OfType<DiscoveredReciter>()
             .GroupBy(reciter => reciter.SourceSiteId)
             .Select(grouping => grouping.First())
             .OrderBy(reciter => reciter.DisplayName)
@@ -146,12 +179,11 @@ public sealed partial class QuranicAudioCatalogService(
             displayName = discoveredReciter.DisplayName;
         }
 
-        var files = document.DocumentNode
-            .SelectNodes("//a[@href]")
+        var anchors = document.DocumentNode.SelectNodes("//a[@href]");
+        var files = anchors
             .Where(anchor => IsDownloadLink(anchor.GetAttributeValue("href", string.Empty)))
             .Select(TryCreateDiscoveredFile)
-            .Where(file => file is not null)
-            .Select(file => file!)
+            .OfType<DiscoveredFile>()
             .GroupBy(file => new { file.SurahNumber, file.SourceDownloadUrl })
             .Select(grouping => grouping.First())
             .OrderBy(file => file.SurahNumber)
@@ -170,7 +202,7 @@ public sealed partial class QuranicAudioCatalogService(
         var now = DateTimeOffset.UtcNow;
         var reciter = await dbContext.Reciters
             .Include(reciter => reciter.Files)
-            .SingleOrDefaultAsync(reciter => reciter.SourceSiteId == catalog.SourceSiteId);
+            .FirstOrDefaultAsync(reciter => reciter.SourceSiteId == catalog.SourceSiteId);
 
         if (reciter is null)
         {
@@ -192,7 +224,7 @@ public sealed partial class QuranicAudioCatalogService(
 
         foreach (var discoveredFile in catalog.Files)
         {
-            var file = reciter.Files.SingleOrDefault(file =>
+            var file = reciter.Files.FirstOrDefault(file =>
                 file.SurahNumber == discoveredFile.SurahNumber &&
                 file.SourceDownloadUrl == discoveredFile.SourceDownloadUrl);
 
