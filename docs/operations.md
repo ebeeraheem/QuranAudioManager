@@ -143,6 +143,18 @@ Use:
 
 The downloader compares catalog files with parsed R2 inventory, marks remote status in SQL Server, skips non-empty local files, writes through temporary files, and records failures as data.
 
+## Local Audio Validation
+
+Local audio validation runs through Hangfire and updates file readiness in SQL Server.
+
+Use:
+
+- `POST /api/validation/run` to queue validation for downloaded or manually supplied local files.
+- `GET /api/validation/issues` to list files that are missing, invalid, unreadable, or still pending.
+- `PATCH /api/files/{id}/manual-status` to update metadata after manual correction.
+
+The validator checks existence, non-empty length, `.mp3` extension, and an MP3-compatible ID3 or frame header. It does not convert, repair, rename, delete, or overwrite local files. Manually supplied local paths must resolve under the configured audio root.
+
 ## Manual Fix Policy
 
 The app should report issues, not fix them.

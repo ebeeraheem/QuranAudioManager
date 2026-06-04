@@ -208,6 +208,8 @@ Exit criteria:
 
 ## Phase 6 - Local Audio Validation
 
+Status: implemented.
+
 Purpose:
 
 Separate "downloaded" from "safe to upload".
@@ -242,6 +244,16 @@ Endpoints:
 - `POST /api/validation/run`
 - `GET /api/validation/issues`
 - `PATCH /api/files/{id}/manual-status`
+
+Implemented behavior:
+
+- Validate downloaded or manually supplied local files through Hangfire.
+- Resolve expected local paths from configured storage when `LocalPath` is not already set.
+- Classify local files as `ValidMp3`, `MissingLocalFile`, `EmptyFile`, `NonMp3Extension`, `InvalidMp3Header`, or `UnreadableFile`.
+- Mark valid files missing from R2 as `UploadReady`.
+- Keep invalid files missing from R2 so they remain visible for manual correction.
+- Allow manual metadata updates without modifying files on disk.
+- Restrict manually supplied local paths to the configured audio root.
 
 Exit criteria:
 

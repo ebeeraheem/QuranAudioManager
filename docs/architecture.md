@@ -8,9 +8,10 @@
 - R2 inventory jobs and reports.
 - QuranicAudio catalog sync and catalog/R2 comparison.
 - Missing audio download jobs.
+- Local audio validation jobs and issue reports.
 - App-level background job status.
 
-Validation, upload, and review reports are still planned later phases.
+Upload and review reports are still planned later phases.
 
 ## Intended Components
 
@@ -99,6 +100,8 @@ Responsible for classifying local file readiness:
 - Confirm extension.
 - Confirm non-empty file.
 - Confirm MP3-like header.
+- Mark valid files as ready for upload when they are missing from R2.
+- Report invalid, missing, unreadable, or pending files through the API.
 
 This service must not convert, repair, rename, or delete files.
 
