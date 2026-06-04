@@ -120,6 +120,17 @@ Delete and move permissions are not needed for the main workflow.
 
 R2 access uses the `Ebee.Cloudflare.R2` package. Inventory runs through Hangfire and writes parsed objects to the app SQL Server database.
 
+## Catalog Sync
+
+QuranicAudio catalog sync runs through Hangfire and writes reciters and discovered file metadata to SQL Server.
+
+The scraper should:
+
+- Use `HtmlAgilityPack` for HTML parsing.
+- Use the configured QuranicAudio base URL and User-Agent.
+- Respect configured catalog concurrency, delay, timeout, and retry settings.
+- Store direct download URLs from the page rather than guessing source URLs.
+
 ## Manual Fix Policy
 
 The app should report issues, not fix them.

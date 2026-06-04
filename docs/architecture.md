@@ -63,6 +63,8 @@ Responsible for QuranicAudio HTML discovery:
 
 This service should use low concurrency, retry with backoff, and a clear User-Agent.
 
+HTML parsing uses `HtmlAgilityPack`. Catalog data is persisted directly through `QuranAudioManagerDbContext`.
+
 ### R2 Inventory Service
 
 Responsible for Cloudflare R2 read-only inventory:

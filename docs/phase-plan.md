@@ -134,6 +134,8 @@ Exit criteria:
 
 ## Phase 4 - QuranicAudio Catalog Scrape
 
+Status: implemented.
+
 Purpose:
 
 Discover the current public site catalog from source pages rather than relying on hard-coded slugs.
@@ -149,7 +151,7 @@ Confirmed site observations:
   - `quran/119`: Muhammad Khaleel, 64 downloads.
   - `quran/97`: Yasser ad-Dussary, 114 downloads.
 
-Planned behavior:
+Implemented behavior:
 
 - Fetch homepage.
 - Extract reciter IDs, display names, and page URLs.
@@ -158,6 +160,8 @@ Planned behavior:
 - Upsert catalog data into SQL Server.
 - Mark reciters as complete or partial based on discovered surahs.
 - Enqueue catalog sync through Hangfire and record durable job events.
+- Parse HTML with `HtmlAgilityPack`.
+- Continue syncing other reciters when an individual reciter page fails, and record the failed reciter in job events.
 
 Endpoints:
 

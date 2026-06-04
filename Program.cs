@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.Catalog;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.Storage;
 using QuranAudioManager.Jobs;
@@ -28,6 +29,7 @@ try
     builder.Services.AddQuranAudioManagerDatabase();
     builder.Services.AddQuranAudioManagerHangfire();
     builder.Services.AddQuranAudioManagerR2(builder.Configuration);
+    builder.Services.AddQuranAudioManagerCatalog();
 
     var app = builder.Build();
     
@@ -98,6 +100,7 @@ try
 
     app.MapJobEndpoints();
     app.MapR2InventoryEndpoints();
+    app.MapCatalogEndpoints();
 
     app.Run();
 }
