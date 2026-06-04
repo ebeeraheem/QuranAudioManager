@@ -176,11 +176,13 @@ Exit criteria:
 
 ## Phase 5 - Download Missing Audio
 
+Status: implemented.
+
 Purpose:
 
 Download only files that are missing from R2 and not already present locally.
 
-Planned behavior:
+Implemented behavior:
 
 - Select candidates from the catalog/R2 comparison.
 - Store files under the gitignored local runtime root.
@@ -190,6 +192,9 @@ Planned behavior:
 - Record every file status in SQL Server.
 - Never overwrite a manually replaced file unless explicitly requested.
 - Enqueue download work through Hangfire.
+- Write downloads through temporary files before moving them into the final local audio path.
+- Mark catalog files as `ExistsInR2` or `MissingFromR2` during candidate selection.
+- Record failed downloads as durable job events with reciter, surah, and file identifiers.
 
 Endpoints:
 

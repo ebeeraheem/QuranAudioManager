@@ -1,0 +1,466 @@
+using System.Collections.Concurrent;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using QuranAudioManager.Configuration;
+using QuranAudioManager.Domain;
+using QuranAudioManager.Persistence;
+using QuranAudioManager.Storage;
+
+namespace QuranAudioManager.AudioDownloads;
+
+public sealed class AudioDownloadService(
+    HttpClient httpClient,
+    QuranAudioManagerDbContext dbContext,
+    IServiceScopeFactory scopeFactory,
+    ILocalStoragePaths storagePaths,
+    IOptions<QuranicAudioOptions> options,
+    ILogger<AudioDownloadService> logger)
+{
+    private readonly QuranicAudioOptions _options = options.Value;
+
+    public async Task RunDownloadAsync(long jobId)
+    {
+        var job = await dbContext.Jobs.FirstOrDefaultAsync(job => job.Id == jobId);
+        if (job is null)
+        {
+            logger.LogError("Download job {JobId} was not found.", jobId);
+            return;
+        }
+
+        if (job.Status != JobStatus.Queued)
+        {
+            logger.LogWarning(
+                "Download job {JobId} is in status {JobStatus} and cannot be started.",
+                jobId,
+                job.Status);
+            return;
+        }
+
+        logger.LogInformation(
+            "Download job {JobId} started. Requested reciter: {RequestedReciterName}.",
+            jobId,
+            job.RequestedReciterName);
+
+        job.Status = JobStatus.Running;
+        job.StartedAtUtc = DateTimeOffset.UtcNow;
+        dbContext.JobEvents.Add(new JobEvent
+        {
+            JobId = job.Id,
+            Message = job.RequestedReciterName is null
+                ? "Missing audio download started."
+                : $"Missing audio download started for reciter '{job.RequestedReciterName}'."
+        });
+        await dbContext.SaveChangesAsync();
+
+        try
+        {
+            var candidates = await LoadDownloadCandidatesAsync(job.RequestedReciterName, CancellationToken.None);
+            job.TotalCount = candidates.Count;
+            await dbContext.SaveChangesAsync();
+
+            logger.LogInformation(
+                "Download job {JobId} selected {CandidateCount} missing files.",
+                jobId,
+                candidates.Count);
+
+            var results = new ConcurrentBag<DownloadResult>();
+            await Parallel.ForEachAsync(
+                candidates,
+                new ParallelOptions
+                {
+                    MaxDegreeOfParallelism = _options.DownloadConcurrency
+                },
+                async (candidate, cancellationToken) =>
+                {
+                    var result = await ProcessCandidateAsync(job.Id, candidate, cancellationToken);
+                    results.Add(result);
+                });
+
+            job.SucceededCount = results.Count(result => result.Status == LocalFileStatus.Downloaded);
+            job.SkippedCount = results.Count(result => result.Status == LocalFileStatus.SkippedExisting);
+            job.FailedCount = results.Count(result => result.Status == LocalFileStatus.DownloadFailed);
+            job.Status = job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Severity = job.FailedCount == 0 ? JobEventSeverity.Information : JobEventSeverity.Warning,
+                Message = $"Download finished. {job.SucceededCount} downloaded, {job.SkippedCount} skipped, {job.FailedCount} failed."
+            });
+
+            await dbContext.SaveChangesAsync();
+
+            logger.LogInformation(
+                "Download job {JobId} finished with status {JobStatus}. Downloaded: {SucceededCount}; Skipped: {SkippedCount}; Failed: {FailedCount}.",
+                jobId,
+                job.Status,
+                job.SucceededCount,
+                job.SkippedCount,
+                job.FailedCount);
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Download job {JobId} failed.", jobId);
+
+            job.Status = JobStatus.Failed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+            job.ErrorMessage = exception.Message;
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Severity = JobEventSeverity.Error,
+                Message = $"Download failed: {exception.Message}"
+            });
+
+            await dbContext.SaveChangesAsync();
+        }
+    }
+
+    private async Task<IReadOnlyList<DownloadCandidate>> LoadDownloadCandidatesAsync(
+        string? requestedReciterName,
+        CancellationToken cancellationToken)
+    {
+        var parsedRemoteObjects = await dbContext.RemoteObjects
+            .AsNoTracking()
+            .Where(remoteObject =>
+                remoteObject.ParseStatus == ParseStatus.Parsed &&
+                remoteObject.ParsedReciterName != null &&
+                remoteObject.ParsedSurahNumber != null)
+            .Select(remoteObject => new
+            {
+                remoteObject.ParsedReciterName,
+                remoteObject.ParsedSurahNumber
+            })
+            .ToListAsync(cancellationToken);
+
+        var remoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var remoteObject in parsedRemoteObjects)
+        {
+            if (string.IsNullOrWhiteSpace(remoteObject.ParsedReciterName) ||
+                remoteObject.ParsedSurahNumber is not { } surahNumber)
+            {
+                continue;
+            }
+
+            remoteKeys.Add(BuildRemoteLookupKey(remoteObject.ParsedReciterName, surahNumber));
+        }
+
+        var catalogQuery =
+            from file in dbContext.RecitationFiles
+            join reciter in dbContext.Reciters
+                on file.ReciterId equals reciter.Id
+            select new
+            {
+                File = file,
+                ReciterDisplayName = reciter.DisplayName,
+                reciter.NormalizedName
+            };
+
+        if (!string.IsNullOrWhiteSpace(requestedReciterName))
+        {
+            catalogQuery = catalogQuery.Where(row => row.NormalizedName == requestedReciterName);
+        }
+
+        var catalogRows = await catalogQuery
+            .OrderBy(row => row.NormalizedName)
+            .ThenBy(row => row.File.SurahNumber)
+            .ToListAsync(cancellationToken);
+
+        var candidates = new List<DownloadCandidate>();
+        foreach (var row in catalogRows)
+        {
+            var existsInR2 = remoteKeys.Contains(BuildRemoteLookupKey(row.NormalizedName, row.File.SurahNumber));
+            row.File.RemoteStatus = existsInR2 ? RemoteStatus.ExistsInR2 : RemoteStatus.MissingFromR2;
+
+            if (existsInR2)
+            {
+                continue;
+            }
+
+            row.File.LocalStatus = LocalFileStatus.Planned;
+            candidates.Add(new DownloadCandidate(
+                row.File.Id,
+                row.File.SourceDownloadUrl,
+                row.File.SourceExtension,
+                row.File.SurahNumber,
+                row.File.SurahName,
+                row.ReciterDisplayName,
+                row.NormalizedName));
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return candidates;
+    }
+
+    private async Task<DownloadResult> ProcessCandidateAsync(
+        long jobId,
+        DownloadCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        DownloadResult result;
+        try
+        {
+            result = await DownloadCandidateAsync(candidate, cancellationToken);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Download job {JobId} failed to process file {FileId} for {NormalizedReciterName} surah {SurahNumber}.",
+                jobId,
+                candidate.FileId,
+                candidate.NormalizedReciterName,
+                candidate.SurahNumber);
+
+            result = DownloadResult.Failed(candidate.FileId, null, exception.Message);
+        }
+
+        await RecordDownloadResultAsync(jobId, candidate, result, cancellationToken);
+        return result;
+    }
+
+    private async Task<DownloadResult> DownloadCandidateAsync(
+        DownloadCandidate candidate,
+        CancellationToken cancellationToken)
+    {
+        var targetPath = storagePaths.GetAudioFilePath(
+            candidate.NormalizedReciterName,
+            candidate.SurahNumber,
+            candidate.SourceExtension);
+
+        var targetDirectory = Path.GetDirectoryName(targetPath);
+        if (string.IsNullOrWhiteSpace(targetDirectory))
+        {
+            throw new InvalidOperationException($"Could not resolve a directory for '{targetPath}'.");
+        }
+
+        Directory.CreateDirectory(targetDirectory);
+
+        var existingFile = new FileInfo(targetPath);
+        if (existingFile.Exists && existingFile.Length > 0)
+        {
+            logger.LogInformation(
+                "Skipping download for file {FileId}; non-empty local file already exists at {LocalPath}.",
+                candidate.FileId,
+                targetPath);
+
+            return DownloadResult.Skipped(candidate.FileId, targetPath);
+        }
+
+        Exception? lastException = null;
+        for (var attempt = 1; attempt <= _options.RetryCount + 1; attempt++)
+        {
+            try
+            {
+                await Task.Delay(_options.RequestDelay, cancellationToken);
+                var fileWrite = await DownloadToFileAsync(candidate.SourceDownloadUrl, targetPath, cancellationToken);
+
+                if (fileWrite.SkippedExisting)
+                {
+                    logger.LogInformation(
+                        "Skipped download for file {FileId}; non-empty local file appeared at {LocalPath}. Bytes: {BytesWritten}.",
+                        candidate.FileId,
+                        targetPath,
+                        fileWrite.BytesWritten);
+
+                    return DownloadResult.Skipped(candidate.FileId, targetPath);
+                }
+
+                logger.LogInformation(
+                    "Downloaded file {FileId} for {NormalizedReciterName} surah {SurahNumber} to {LocalPath}. Bytes: {BytesWritten}.",
+                    candidate.FileId,
+                    candidate.NormalizedReciterName,
+                    candidate.SurahNumber,
+                    targetPath,
+                    fileWrite.BytesWritten);
+
+                return DownloadResult.Downloaded(candidate.FileId, targetPath);
+            }
+            catch (Exception exception) when (attempt <= _options.RetryCount)
+            {
+                lastException = exception;
+                var delay = TimeSpan.FromSeconds(Math.Pow(2, attempt));
+
+                logger.LogWarning(
+                    exception,
+                    "Download attempt {Attempt} failed for file {FileId}; retrying after {RetryDelay}.",
+                    attempt,
+                    candidate.FileId,
+                    delay);
+
+                await Task.Delay(delay, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                lastException = exception;
+                break;
+            }
+        }
+
+        return DownloadResult.Failed(
+            candidate.FileId,
+            targetPath,
+            lastException?.Message ?? "Download failed for an unknown reason.");
+    }
+
+    private async Task<FileWriteResult> DownloadToFileAsync(
+        string sourceDownloadUrl,
+        string targetPath,
+        CancellationToken cancellationToken)
+    {
+        var targetDirectory = Path.GetDirectoryName(targetPath);
+        if (string.IsNullOrWhiteSpace(targetDirectory))
+        {
+            throw new InvalidOperationException($"Could not resolve a directory for '{targetPath}'.");
+        }
+
+        var tempPath = Path.Combine(
+            targetDirectory,
+            $"{Path.GetFileName(targetPath)}.{Guid.NewGuid():N}.download");
+
+        try
+        {
+            using var response = await httpClient.GetAsync(
+                sourceDownloadUrl,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new HttpRequestException(
+                    $"Download returned HTTP {(int)response.StatusCode} ({response.ReasonPhrase}).");
+            }
+
+            await using (var sourceStream = await response.Content.ReadAsStreamAsync(cancellationToken))
+            await using (var targetStream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 1024 * 128,
+                useAsync: true))
+            {
+                await sourceStream.CopyToAsync(targetStream, cancellationToken);
+            }
+
+            var tempFile = new FileInfo(tempPath);
+            if (!tempFile.Exists || tempFile.Length == 0)
+            {
+                TryDeleteFile(tempPath);
+                throw new InvalidOperationException("Downloaded file was empty.");
+            }
+
+            var existingFile = new FileInfo(targetPath);
+            if (existingFile.Exists && existingFile.Length > 0)
+            {
+                TryDeleteFile(tempPath);
+                return new FileWriteResult(existingFile.Length, SkippedExisting: true);
+            }
+
+            var bytesWritten = tempFile.Length;
+            File.Move(tempPath, targetPath, overwrite: true);
+            return new FileWriteResult(bytesWritten, SkippedExisting: false);
+        }
+        catch
+        {
+            TryDeleteFile(tempPath);
+            throw;
+        }
+    }
+
+    private async Task RecordDownloadResultAsync(
+        long jobId,
+        DownloadCandidate candidate,
+        DownloadResult result,
+        CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var scopedDbContext = scope.ServiceProvider.GetRequiredService<QuranAudioManagerDbContext>();
+        var file = await scopedDbContext.RecitationFiles
+            .FirstOrDefaultAsync(file => file.Id == candidate.FileId, cancellationToken);
+
+        if (file is null)
+        {
+            logger.LogError(
+                "Download job {JobId} could not update missing file {FileId}; file was not found.",
+                jobId,
+                candidate.FileId);
+            return;
+        }
+
+        file.RemoteStatus = RemoteStatus.MissingFromR2;
+        file.LocalStatus = result.Status;
+        file.LocalPath = result.LocalPath;
+        file.ErrorMessage = result.ErrorMessage;
+        file.ValidationStatus = ValidationStatus.Pending;
+
+        if (result.Status == LocalFileStatus.Downloaded)
+        {
+            file.LastDownloadedAtUtc = DateTimeOffset.UtcNow;
+        }
+
+        if (result.Status == LocalFileStatus.DownloadFailed)
+        {
+            scopedDbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = jobId,
+                Severity = JobEventSeverity.Warning,
+                Message = $"Download failed for {candidate.DisplayName} surah {candidate.SurahNumber:000}: {result.ErrorMessage}",
+                RelatedReciterName = candidate.NormalizedReciterName,
+                RelatedSurahNumber = candidate.SurahNumber,
+                RelatedFileId = candidate.FileId
+            });
+        }
+
+        await scopedDbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private static string BuildRemoteLookupKey(string normalizedReciterName, int surahNumber)
+    {
+        return $"{normalizedReciterName}|{surahNumber:D3}";
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup for failed temporary downloads.
+        }
+    }
+
+    private sealed record DownloadCandidate(
+        long FileId,
+        string SourceDownloadUrl,
+        string SourceExtension,
+        int SurahNumber,
+        string SurahName,
+        string DisplayName,
+        string NormalizedReciterName);
+
+    private sealed record DownloadResult(
+        long FileId,
+        LocalFileStatus Status,
+        string? LocalPath,
+        string? ErrorMessage)
+    {
+        public static DownloadResult Downloaded(long fileId, string localPath) =>
+            new(fileId, LocalFileStatus.Downloaded, localPath, null);
+
+        public static DownloadResult Skipped(long fileId, string localPath) =>
+            new(fileId, LocalFileStatus.SkippedExisting, localPath, null);
+
+        public static DownloadResult Failed(long fileId, string? localPath, string errorMessage) =>
+            new(fileId, LocalFileStatus.DownloadFailed, localPath, errorMessage);
+    }
+
+    private sealed record FileWriteResult(long BytesWritten, bool SkippedExisting);
+}

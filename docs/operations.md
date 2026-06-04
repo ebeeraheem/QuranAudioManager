@@ -131,6 +131,18 @@ The scraper should:
 - Respect configured catalog concurrency, delay, timeout, and retry settings.
 - Store direct download URLs from the page rather than guessing source URLs.
 
+## Missing Audio Downloads
+
+Missing audio downloads run through Hangfire and write files under `data/audio/`.
+
+Use:
+
+- `POST /api/downloads` to queue missing downloads for all catalog reciters.
+- `POST /api/reciters/{normalizedName}/downloads` to queue missing downloads for one reciter.
+- `GET /api/downloads/{jobId}` to inspect download job status and durable events.
+
+The downloader compares catalog files with parsed R2 inventory, marks remote status in SQL Server, skips non-empty local files, writes through temporary files, and records failures as data.
+
 ## Manual Fix Policy
 
 The app should report issues, not fix them.

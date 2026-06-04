@@ -2,11 +2,15 @@
 
 ## Current Baseline
 
-`QuranAudioManager` starts as a .NET minimal API with one endpoint:
+`QuranAudioManager` is a .NET minimal API with endpoints for:
 
 - `GET /api/health`
+- R2 inventory jobs and reports.
+- QuranicAudio catalog sync and catalog/R2 comparison.
+- Missing audio download jobs.
+- App-level background job status.
 
-The app has no scraping, downloading, validation, or upload implementation yet.
+Validation, upload, and review reports are still planned later phases.
 
 ## Intended Components
 
@@ -85,6 +89,7 @@ Responsible for fetching source audio files:
 - Write to a gitignored local data root.
 - Skip non-empty local files.
 - Persist failures.
+- Download with bounded concurrency, retry, and temporary files.
 
 ### Validation Service
 
