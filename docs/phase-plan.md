@@ -38,7 +38,7 @@ Implemented work:
 - Kept all local payloads under the gitignored default runtime root, `data/`.
 - Added startup validation for non-secret configuration.
 - Added local storage path resolution from the app content root.
-- Replaced startup directory creation with a fail-fast runtime storage check for:
+- Startup creates missing runtime directories and validates the database file for:
   - `data/`
   - `data/audio/`
   - `quran-audio-manager.db`
@@ -58,7 +58,7 @@ Resolved decisions:
 Exit criteria:
 
 - The app starts with safe defaults and without R2 credentials.
-- Runtime paths are validated at startup without creating directories or database files.
+- Runtime directories are created at startup, but the database file must already exist and is not created or migrated automatically.
 - Health output confirms resolved runtime paths and whether R2 credentials are configured without exposing secrets.
 
 ## Phase 2 - SQLite Schema, Logging, and Job Infrastructure
@@ -105,21 +105,25 @@ Exit criteria:
 
 ## Phase 3 - R2 Inventory
 
+Status: implemented.
+
 Purpose:
 
 Know what already exists in the bucket before scraping or downloading anything.
 
-Planned behavior:
+Implemented behavior:
 
 - List objects under the configured key prefix, currently expected to be `quran/`.
 - Parse keys shaped like `quran/{normalized-reciter}/{001..114}.mp3`.
 - Store parsed object inventory in SQLite.
 - Mark unexpected keys separately instead of deleting or moving them.
 - Enqueue the inventory operation through Hangfire and return the app job summary.
-- Expose endpoints:
+- Use `Ebee.Cloudflare.R2` for Cloudflare R2 access.
+- Exposed endpoints:
   - `POST /api/r2/inventory`
   - `GET /api/r2/inventory/reciters`
   - `GET /api/r2/inventory/unmatched`
+  - `GET /api/jobs/{jobId}`
 
 Important note from exploration:
 

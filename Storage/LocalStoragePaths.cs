@@ -43,24 +43,29 @@ public sealed class LocalStoragePaths(
         return Path.Combine(GetRuntimePaths().AudioRoot, normalizedReciterName, fileName);
     }
     
-    public void ValidateRuntimeFilesAndDirectories()
+    public void EnsureRuntimeDirectories()
     {
         var paths = GetRuntimePaths();
 
-        ValidateDirectory(paths.DataRoot, nameof(paths.DataRoot));
-        ValidateDirectory(paths.AudioRoot, nameof(paths.AudioRoot));
+        Directory.CreateDirectory(paths.DataRoot);
+        Directory.CreateDirectory(paths.AudioRoot);
 
         var databaseDirectory = Path.GetDirectoryName(paths.DatabasePath);
-        if (!string.IsNullOrWhiteSpace(databaseDirectory) && !Directory.Exists(databaseDirectory))
+        if (!string.IsNullOrWhiteSpace(databaseDirectory))
         {
-            throw new InvalidOperationException($"Database directory does not exist: {databaseDirectory}");
+            Directory.CreateDirectory(databaseDirectory);
         }
 
         if (!File.Exists(paths.DatabasePath))
         {
             throw new InvalidOperationException($"Database file does not exist: {paths.DatabasePath}");
         }
+    }
 
+    public void ValidateDatabase()
+    {
+        var paths = GetRuntimePaths();
+        
         try
         {
             using var stream = File.Open(paths.DatabasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
@@ -68,14 +73,6 @@ public sealed class LocalStoragePaths(
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             throw new InvalidOperationException($"Database file is not readable and writable: {paths.DatabasePath}", exception);
-        }
-    }
-
-    private static void ValidateDirectory(string path, string pathName)
-    {
-        if (!Directory.Exists(path))
-        {
-            throw new InvalidOperationException($"{pathName} does not exist: {path}");
         }
     }
 

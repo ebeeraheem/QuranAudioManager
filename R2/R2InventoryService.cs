@@ -1,0 +1,202 @@
+using Ebee.Cloudflare.R2;
+using Ebee.Cloudflare.R2.Objects.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using QuranAudioManager.Domain;
+using QuranAudioManager.Persistence;
+using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
+
+namespace QuranAudioManager.R2;
+
+public sealed class R2InventoryService(
+    IR2Client r2Client,
+    QuranAudioManagerDbContext dbContext,
+    IOptions<ConfigR2Options> options,
+    ILogger<R2InventoryService> logger)
+{
+    private readonly ConfigR2Options _options = options.Value;
+
+    public async Task RunInventoryAsync(long jobId)
+    {
+        var job = await dbContext.Jobs.SingleAsync(job => job.Id == jobId);
+        
+        if (job.Status != JobStatus.Queued)
+        {
+            logger.LogWarning("R2 inventory job {JobId} is in status {JobStatus} and cannot be started.", jobId, job.Status);
+            return;
+        }
+        
+        job.Status = JobStatus.Running;
+        job.StartedAtUtc = DateTimeOffset.UtcNow;
+        
+        dbContext.JobEvents.Add(new JobEvent
+        {
+            JobId = job.Id,
+            Message = "R2 inventory started."
+        });
+        await dbContext.SaveChangesAsync();
+
+        try
+        {
+            var inventorySeenAtUtc = DateTimeOffset.UtcNow;
+            var listedObjects = await ListObjectsAsync(CancellationToken.None);
+
+            job.TotalCount = listedObjects.Count;
+
+            foreach (var parsedObject in listedObjects.Select(listedObject => ParseObject(listedObject, inventorySeenAtUtc)))
+            {
+                var existing = await dbContext.RemoteObjects
+                    .SingleOrDefaultAsync(remoteObject =>
+                        remoteObject.BucketName == parsedObject.BucketName &&
+                        remoteObject.Key == parsedObject.Key);
+
+                if (existing is null)
+                {
+                    dbContext.RemoteObjects.Add(parsedObject);
+                }
+                else
+                {
+                    UpdateRemoteObject(existing, parsedObject);
+                }
+
+                job.SucceededCount++;
+            }
+
+            job.Status = JobStatus.Completed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Message = $"R2 inventory completed. {job.SucceededCount} objects listed."
+            });
+
+            await dbContext.SaveChangesAsync();
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "R2 inventory job {JobId} failed.", jobId);
+
+            job.Status = JobStatus.Failed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+            job.ErrorMessage = exception.Message;
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Severity = JobEventSeverity.Error,
+                Message = $"R2 inventory failed: {exception.Message}"
+            });
+
+            await dbContext.SaveChangesAsync();
+        }
+    }
+
+    private async Task<List<R2ObjectInfoResponse>> ListObjectsAsync(CancellationToken cancellationToken)
+    {
+        var results = new List<R2ObjectInfoResponse>();
+        string? continuationToken = null;
+
+        do
+        {
+            var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
+            {
+                BucketName = _options.BucketName,
+                Prefix = BuildListPrefix(_options.KeyPrefix),
+                MaxKeys = 1000,
+                ContinuationToken = continuationToken
+            }, cancellationToken);
+
+            results.AddRange(response.Objects);
+            continuationToken = response.IsTruncated == true
+                ? response.NextContinuationToken
+                : null;
+        }
+        while (!string.IsNullOrWhiteSpace(continuationToken));
+
+        return results;
+    }
+
+    private RemoteObject ParseObject(R2ObjectInfoResponse listedObject, DateTimeOffset inventorySeenAtUtc)
+    {
+        var remoteObject = new RemoteObject
+        {
+            BucketName = _options.BucketName,
+            Key = listedObject.Key,
+            KeyPrefix = NormalizePrefix(_options.KeyPrefix),
+            SizeBytes = listedObject.Size ?? 0,
+            ETag = listedObject.ETag,
+            LastModifiedAtUtc = listedObject.LastModified,
+            InventorySeenAtUtc = inventorySeenAtUtc
+        };
+
+        ApplyKeyParse(remoteObject);
+        return remoteObject;
+    }
+
+    private void ApplyKeyParse(RemoteObject remoteObject)
+    {
+        var prefix = NormalizePrefix(_options.KeyPrefix);
+        var expectedPrefix = string.IsNullOrWhiteSpace(prefix) ? string.Empty : $"{prefix}/";
+
+        if (!string.IsNullOrWhiteSpace(expectedPrefix) &&
+            !remoteObject.Key.StartsWith(expectedPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            remoteObject.ParseStatus = ParseStatus.UnexpectedPrefix;
+            return;
+        }
+
+        var relativeKey = string.IsNullOrWhiteSpace(expectedPrefix)
+            ? remoteObject.Key
+            : remoteObject.Key[expectedPrefix.Length..];
+
+        var parts = relativeKey.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2)
+        {
+            remoteObject.ParseStatus = ParseStatus.Unrecognized;
+            return;
+        }
+
+        var fileName = parts[1];
+        var extension = Path.GetExtension(fileName);
+        if (!extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+        {
+            remoteObject.ParsedReciterName = parts[0];
+            remoteObject.ParseStatus = ParseStatus.UnexpectedExtension;
+            return;
+        }
+
+        var surahText = Path.GetFileNameWithoutExtension(fileName);
+        if (!int.TryParse(surahText, out var surahNumber) || surahNumber is < 1 or > 114)
+        {
+            remoteObject.ParsedReciterName = parts[0];
+            remoteObject.ParseStatus = ParseStatus.UnexpectedFileName;
+            return;
+        }
+
+        remoteObject.ParsedReciterName = parts[0];
+        remoteObject.ParsedSurahNumber = surahNumber;
+        remoteObject.ParseStatus = ParseStatus.Parsed;
+    }
+
+    private static void UpdateRemoteObject(RemoteObject existing, RemoteObject current)
+    {
+        existing.KeyPrefix = current.KeyPrefix;
+        existing.ParsedReciterName = current.ParsedReciterName;
+        existing.ParsedSurahNumber = current.ParsedSurahNumber;
+        existing.SizeBytes = current.SizeBytes;
+        existing.ETag = current.ETag;
+        existing.LastModifiedAtUtc = current.LastModifiedAtUtc;
+        existing.InventorySeenAtUtc = current.InventorySeenAtUtc;
+        existing.ParseStatus = current.ParseStatus;
+    }
+
+    private static string BuildListPrefix(string prefix)
+    {
+        var normalized = NormalizePrefix(prefix);
+        return string.IsNullOrWhiteSpace(normalized) ? string.Empty : $"{normalized}/";
+    }
+
+    private static string NormalizePrefix(string prefix)
+    {
+        return prefix.Trim().Trim('/');
+    }
+}

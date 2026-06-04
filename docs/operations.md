@@ -61,7 +61,7 @@ Relative paths are resolved from the app content root. Absolute paths can be sup
 
 Runtime data uses lowercase `data/`. Source files for EF Core live under `Persistence/` to avoid case-insensitive `Data`/`data` confusion on Windows.
 
-The app validates runtime paths at startup and fails fast if they are missing or unusable. It does not create runtime directories or database files automatically.
+The app creates missing runtime directories at startup, then validates that the configured database file already exists and is readable/writable. It does not create, migrate, or update the database file automatically.
 
 ## Logging
 
@@ -116,6 +116,8 @@ The token should be able to:
 - Upload objects.
 
 Delete and move permissions are not needed for the main workflow.
+
+R2 access uses the `Ebee.Cloudflare.R2` package. Inventory runs through Hangfire and writes parsed objects to the app SQLite database.
 
 ## Manual Fix Policy
 

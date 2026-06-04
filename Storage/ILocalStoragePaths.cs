@@ -6,5 +6,6 @@ public interface ILocalStoragePaths
 
     string GetAudioFilePath(string normalizedReciterName, int surahNumber, string extension);
 
-    void ValidateRuntimeFilesAndDirectories();
+    void EnsureRuntimeDirectories();
+    void ValidateDatabase();
 }

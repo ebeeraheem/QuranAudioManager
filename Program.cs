@@ -4,6 +4,7 @@ using QuranAudioManager.Configuration;
 using QuranAudioManager.Storage;
 using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
+using QuranAudioManager.R2;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -26,11 +27,13 @@ try
     builder.Services.AddSingleton<ILocalStoragePaths, LocalStoragePaths>();
     builder.Services.AddQuranAudioManagerDatabase();
     builder.Services.AddQuranAudioManagerHangfire();
+    builder.Services.AddQuranAudioManagerR2(builder.Configuration);
 
     var app = builder.Build();
     
     var localStoragePaths = app.Services.GetRequiredService<ILocalStoragePaths>();
-    localStoragePaths.ValidateRuntimeFilesAndDirectories();
+    localStoragePaths.EnsureRuntimeDirectories();
+    localStoragePaths.ValidateDatabase();
 
     if (app.Environment.IsDevelopment())
     {
@@ -98,6 +101,9 @@ try
         });
     })
     .WithName("GetHealth");
+
+    app.MapJobEndpoints();
+    app.MapR2InventoryEndpoints();
 
     app.Run();
 }
