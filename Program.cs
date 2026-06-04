@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Hangfire;
 using QuranAudioManager.AudioUploads;
 using Microsoft.Extensions.Options;
@@ -9,6 +10,7 @@ using QuranAudioManager.Storage;
 using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
 using QuranAudioManager.R2;
+using QuranAudioManager.Reports;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -27,6 +29,15 @@ try
     builder.Services.AddOpenApi();
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen();
+    
+    // Configure JsonStringEnumConverter to serialize enum values as strings.
+    builder.Services.AddControllers()
+        .AddJsonOptions(options =>
+        {
+            options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        });
+
+    
     builder.Services.AddQuranAudioManagerOptions(builder.Configuration);
     builder.Services.AddSingleton<ILocalStoragePaths, LocalStoragePaths>();
     builder.Services.AddQuranAudioManagerDatabase();
@@ -133,6 +144,7 @@ try
     app.MapDownloadEndpoints();
     app.MapValidationEndpoints();
     app.MapUploadEndpoints();
+    app.MapReportEndpoints();
 
     app.Run();
 }

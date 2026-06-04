@@ -1,44 +1,8 @@
-# Operational Notes
+# Operations
 
-## Expected Workflow
+## Configuration
 
-1. Configure R2 credentials and local runtime paths.
-2. Run R2 inventory.
-3. Run QuranicAudio catalog sync.
-4. Review reciters missing from R2.
-5. Download missing files locally.
-6. Run validation.
-7. Manually fix any invalid or missing files.
-8. Re-run validation.
-9. Upload only validated files.
-10. Refresh R2 inventory and review summary.
-
-## Git Safety
-
-Large files should never be committed.
-
-The project `.gitignore` excludes:
-
-- `data/`
-- `downloads/`
-- `output/`
-- `staging/`
-- Local database artifact files
-- local appsettings and secret files
-
-## Credentials
-
-Use user-secrets or local-only appsettings for:
-
-- `R2:AccountId`
-- `R2:AccessKeyId`
-- `R2:SecretAccessKey`
-- `R2:BucketName`
-- `R2:ServiceUrl` if needed
-
-The app should never print credential values in logs, job events, or API responses.
-
-Example local setup:
+Set R2 secrets with user-secrets or local-only configuration:
 
 ```powershell
 dotnet user-secrets set "R2:AccountId" "<account-id>"
@@ -47,154 +11,41 @@ dotnet user-secrets set "R2:SecretAccessKey" "<secret-access-key>"
 dotnet user-secrets set "R2:BucketName" "<bucket-name>"
 ```
 
-`GET /api/health` reports whether credentials are configured, but it does not return credential values.
-
-## Runtime Paths
-
-Default local storage paths are:
-
-- `data/`
-- `data/audio/`
-
-Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
-
-Runtime data uses lowercase `data/`. Source files for EF Core live under `Persistence/` to avoid case-insensitive `Data`/`data` confusion on Windows.
-
-The app creates missing runtime directories at startup. It does not create, migrate, or update the SQL Server database automatically.
-
-## Logging
-
-The app should use Serilog for structured application logs.
-
-Logging rules:
-
-- Log operational diagnostics with structured properties, such as job ID, reciter name, surah number, and file ID.
-- Do not log credential values, signed URLs, secrets, or full secret-bearing configuration.
-- Keep Serilog operational logs separate from durable `JobEvents`.
-- Console logging is enough for early development.
-- If file logging is enabled, write logs under a gitignored runtime folder such as `data/logs/`.
-
-## Background Jobs
-
-The app should use Hangfire for background job scheduling and execution.
-
-Hangfire should handle:
-
-- Running long operations outside HTTP requests.
-- Retry behavior for transient failures.
-- Worker coordination and job execution state.
-
-The app should still store user-facing job summaries and events in SQL Server. Hangfire's internal job state should not replace the app-level `Jobs` and `JobEvents` reporting model.
-
-Hangfire uses the same SQL Server database as app data:
+Main settings:
 
 - `ConnectionStrings:QuranAudioManager`
+- `Storage:DataRoot`
+- `Storage:AudioRoot`
+- `R2:KeyPrefix`
+- `QuranicAudio:*`
 
-The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
+## Database
 
-Persistence services should use EF Core `DbContext` directly. Do not add repository or unit-of-work wrappers around EF Core.
+Generate migrations for review only. Apply database updates manually.
 
-## Database Migrations
+Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup database update APIs. Hangfire SQL Server schema preparation is also disabled at startup.
 
-Migrations may be generated with `dotnet ef migrations add`, but the app must not apply migrations or otherwise update the database at startup.
+## Workflow
 
-Database updates are manual review steps:
+1. `POST /api/r2/inventory`
+2. `POST /api/catalog/sync`
+3. `GET /api/catalog/missing-from-r2`
+4. `POST /api/downloads`
+5. `POST /api/validation/run`
+6. `GET /api/validation/issues`
+7. Manually fix files under `data/audio/` if needed.
+8. `POST /api/validation/run`
+9. `GET /api/reports/ready-to-upload`
+10. `POST /api/uploads`
+11. `GET /api/reports/summary`
 
-- Generate the migration.
-- Review the generated migration.
-- Apply it manually only after review.
+Use `GET /api/jobs/{jobId}` for any job status.
 
-Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup database update APIs from application startup code.
+## Reports
 
-Hangfire SQL Server schema preparation is disabled at startup. Review and apply the required Hangfire SQL Server schema manually before running background jobs.
+- `GET /api/reports/summary`
+- `GET /api/reports/issues`
+- `GET /api/reports/ready-to-upload`
+- `GET /api/reports/uploaded`
 
-## R2 Permissions Needed
-
-The token should be able to:
-
-- List bucket objects.
-- Read object metadata.
-- Upload objects.
-
-Delete and move permissions are not needed for the main workflow.
-
-R2 access uses the `Ebee.Cloudflare.R2` package. Inventory runs through Hangfire and writes parsed objects to the app SQL Server database.
-
-## Catalog Sync
-
-QuranicAudio catalog sync runs through Hangfire and writes reciters and discovered file metadata to SQL Server.
-
-The scraper should:
-
-- Use `HtmlAgilityPack` for HTML parsing.
-- Use the configured QuranicAudio base URL and User-Agent.
-- Respect configured catalog concurrency, delay, timeout, and retry settings.
-- Store direct download URLs from the page rather than guessing source URLs.
-
-## Missing Audio Downloads
-
-Missing audio downloads run through Hangfire and write files under `data/audio/`.
-
-Use:
-
-- `POST /api/downloads` to queue missing downloads for all catalog reciters.
-- `POST /api/reciters/{normalizedName}/downloads` to queue missing downloads for one reciter.
-- `GET /api/downloads/{jobId}` to inspect download job status and durable events.
-
-The downloader compares catalog files with parsed R2 inventory, marks remote status in SQL Server, skips non-empty local files, writes through temporary files, and records failures as data.
-
-## Local Audio Validation
-
-Local audio validation runs through Hangfire and updates file readiness in SQL Server.
-
-Use:
-
-- `POST /api/validation/run` to queue validation for downloaded or manually supplied local files.
-- `GET /api/validation/issues` to list files that are missing, invalid, unreadable, or still pending.
-- `PATCH /api/files/{id}/manual-status` to update metadata after manual correction.
-
-The validator checks existence, non-empty length, `.mp3` extension, and an MP3-compatible ID3 or frame header. It does not convert, repair, rename, delete, or overwrite local files. Manually supplied local paths must resolve under the configured audio root.
-
-## Validated Audio Uploads
-
-Validated audio uploads run through Hangfire and use `Ebee.Cloudflare.R2`.
-
-Use:
-
-- `POST /api/uploads` to queue uploads for all `UploadReady` files.
-- `POST /api/reciters/{normalizedName}/uploads` to queue uploads for one reciter.
-- `GET /api/uploads/{jobId}` to inspect upload job status and durable events.
-
-The uploader requires `ValidationStatus = ValidMp3` and `RemoteStatus = UploadReady`, re-checks R2 before each upload, uploads with `audio/mpeg`, skips objects that already exist, and never deletes or moves bucket objects.
-
-## Manual Fix Policy
-
-The app should report issues, not fix them.
-
-Examples:
-
-- Non-MP3 extension: mark it.
-- Empty file: mark it.
-- Corrupt MP3 header: mark it.
-- Missing file: mark it.
-
-Manual replacement can happen in the local data folder. After replacement, run validation again.
-
-## Source Site Policy Reminder
-
-QuranicAudio says files may be downloaded and used for personal use free of charge, but not for commercial purposes. The app should therefore be designed for respectful personal synchronization:
-
-- Low request concurrency.
-- Clear User-Agent.
-- Retry with backoff.
-- No aggressive crawling.
-- No repeated download of files already present.
-
-## Remaining Review Checklist
-
-- Confirm project name: `QuranAudioManager`.
-- Confirm local data root.
-- Confirm R2 key prefix remains `quran`.
-- Confirm normalized reciter naming policy.
-- Confirm whether to include partial reciters automatically.
-- Confirm whether reports should be JSON only or also export CSV.
+Reports are immediate read operations.

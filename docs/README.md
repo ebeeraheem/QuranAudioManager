@@ -1,20 +1,19 @@
-# QuranAudioManager Planning Docs
+# QuranAudioManager Docs
 
-This project is the unified replacement for the earlier `QuranScraper` and `QuranUploader` minimal APIs.
+QuranAudioManager syncs QuranicAudio recitations into Cloudflare R2 with a reviewable local workflow:
 
-The goal is to manage the full lifecycle in one place:
+1. Inventory R2.
+2. Sync the QuranicAudio catalog.
+3. Download files missing from R2.
+4. Validate local MP3 files.
+5. Upload validated files.
+6. Review summary, issue, ready-to-upload, and uploaded-file reports.
 
-1. Inspect the existing Cloudflare R2 bucket inventory.
-2. Scrape QuranicAudio.com reciter and surah download metadata.
-3. Download only missing recitations into a persistent local folder.
-4. Validate local audio files without converting or repairing them.
-5. Upload only validated missing objects to R2.
-
-Phases 1 through 7 are implemented. These docs describe the current decisions and planned later phases.
+Long-running write operations use Hangfire. Read-only reports, status reads, health checks, and manual metadata updates are immediate API operations.
 
 ## Documents
 
-- [Phase Plan](phase-plan.md)
 - [Architecture](architecture.md)
 - [Data Model](data-model.md)
-- [Operational Notes](operations.md)
+- [Operations](operations.md)
+- [Phase Status](phase-plan.md)
