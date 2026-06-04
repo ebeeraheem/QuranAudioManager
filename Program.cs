@@ -48,13 +48,24 @@ try
         app.UseHangfireDashboard();
     }
 
+    app.UseSerilogRequestLogging(options =>
+    {
+        options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+        options.EnrichDiagnosticContext = (diagnosticContext, httpContext) =>
+        {
+            diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);
+            diagnosticContext.Set("RequestScheme", httpContext.Request.Scheme);
+            diagnosticContext.Set("UserAgent", httpContext.Request.Headers.UserAgent.ToString());
+        };
+    });
+
     app.UseHttpsRedirection();
 
     app.MapGet("/api/health", (
         IHostEnvironment environment,
         IOptions<QuranicAudioOptions> quranicAudioOptions,
         IOptions<R2Options> r2Options,
-        ILoggerFactory loggerFactory) =>
+        ILogger<HealthEndpointLogCategory> logger) =>
     {
         var storage = localStoragePaths.GetRuntimePaths();
         var quranicAudio = quranicAudioOptions.Value;
@@ -64,14 +75,12 @@ try
         var r2AccountConfigured = !string.IsNullOrWhiteSpace(r2.AccountId);
         var r2ServiceUrlConfigured = !string.IsNullOrWhiteSpace(r2.ServiceUrl);
 
-        loggerFactory
-            .CreateLogger("QuranAudioManager.Health")
-            .LogInformation(
-                "Health check requested. Environment: {Environment}; R2BucketConfigured: {R2BucketConfigured}; R2AccountConfigured: {R2AccountConfigured}; R2CredentialsConfigured: {R2CredentialsConfigured}.",
-                environment.EnvironmentName,
-                r2BucketConfigured,
-                r2AccountConfigured,
-                r2CredentialsConfigured);
+        logger.LogInformation(
+            "Health check requested. Environment: {Environment}; R2BucketConfigured: {R2BucketConfigured}; R2AccountConfigured: {R2AccountConfigured}; R2CredentialsConfigured: {R2CredentialsConfigured}.",
+            environment.EnvironmentName,
+            r2BucketConfigured,
+            r2AccountConfigured,
+            r2CredentialsConfigured);
 
         return Results.Ok(new
         {
@@ -131,3 +140,5 @@ finally
 {
     Log.CloseAndFlush();
 }
+
+internal sealed class HealthEndpointLogCategory;

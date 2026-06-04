@@ -17,10 +17,9 @@ public static class R2InventoryEndpoints
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
             Microsoft.Extensions.Options.IOptions<R2Options> r2Options,
-            ILoggerFactory loggerFactory,
+            ILogger<R2InventoryEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var logger = loggerFactory.CreateLogger("QuranAudioManager.R2InventoryEndpoints");
             var options = r2Options.Value;
             if (!IsR2Configured(options))
             {
@@ -78,10 +77,10 @@ public static class R2InventoryEndpoints
 
         group.MapGet("/reciters", async (
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<R2InventoryEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var reciters = await dbContext.RemoteObjects
+            var parsedRemoteObjects = await dbContext.RemoteObjects
                 .AsNoTracking()
                 .Where(remoteObject =>
                     remoteObject.ParseStatus == ParseStatus.Parsed &&
@@ -89,18 +88,37 @@ public static class R2InventoryEndpoints
                     remoteObject.ParsedSurahNumber != null)
                 .Select(remoteObject => new
                 {
-                    ParsedReciterName = remoteObject.ParsedReciterName ?? string.Empty,
-                    ParsedSurahNumber = remoteObject.ParsedSurahNumber.GetValueOrDefault(),
+                    remoteObject.ParsedReciterName,
+                    remoteObject.ParsedSurahNumber,
                     remoteObject.SizeBytes,
                     remoteObject.InventorySeenAtUtc
                 })
-                .GroupBy(remoteObject => remoteObject.ParsedReciterName)
+                .ToListAsync(cancellationToken);
+
+            var parsedRows = new List<ParsedInventoryRow>(parsedRemoteObjects.Count);
+            foreach (var remoteObject in parsedRemoteObjects)
+            {
+                if (string.IsNullOrWhiteSpace(remoteObject.ParsedReciterName) ||
+                    remoteObject.ParsedSurahNumber is not { } surahNumber)
+                {
+                    continue;
+                }
+
+                parsedRows.Add(new ParsedInventoryRow(
+                    remoteObject.ParsedReciterName,
+                    surahNumber,
+                    remoteObject.SizeBytes,
+                    remoteObject.InventorySeenAtUtc));
+            }
+
+            var reciters = parsedRows
+                .GroupBy(remoteObject => remoteObject.NormalizedName)
                 .Select(grouping => new
                 {
                     NormalizedName = grouping.Key,
-                    SurahCount = grouping.Select(remoteObject => remoteObject.ParsedSurahNumber).Distinct().Count(),
+                    SurahCount = grouping.Select(remoteObject => remoteObject.SurahNumber).Distinct().Count(),
                     Surahs = grouping
-                        .Select(remoteObject => remoteObject.ParsedSurahNumber)
+                        .Select(remoteObject => remoteObject.SurahNumber)
                         .Distinct()
                         .OrderBy(surahNumber => surahNumber)
                         .ToArray(),
@@ -108,11 +126,9 @@ public static class R2InventoryEndpoints
                     LastInventorySeenAtUtc = grouping.Max(remoteObject => remoteObject.InventorySeenAtUtc)
                 })
                 .OrderBy(reciter => reciter.NormalizedName)
-                .ToListAsync(cancellationToken);
+                .ToList();
 
-            loggerFactory
-                .CreateLogger("QuranAudioManager.R2InventoryEndpoints")
-                .LogInformation("Returned {ReciterCount} parsed R2 inventory reciters.", reciters.Count);
+            logger.LogInformation("Returned {ReciterCount} parsed R2 inventory reciters.", reciters.Count);
 
             return Results.Ok(reciters);
         })
@@ -121,7 +137,7 @@ public static class R2InventoryEndpoints
 
         group.MapGet("/unmatched", async (
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<R2InventoryEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
             var unmatched = await dbContext.RemoteObjects
@@ -140,9 +156,7 @@ public static class R2InventoryEndpoints
                 })
                 .ToListAsync(cancellationToken);
 
-            loggerFactory
-                .CreateLogger("QuranAudioManager.R2InventoryEndpoints")
-                .LogInformation("Returned {UnmatchedObjectCount} unmatched R2 inventory objects.", unmatched.Count);
+            logger.LogInformation("Returned {UnmatchedObjectCount} unmatched R2 inventory objects.", unmatched.Count);
 
             return Results.Ok(unmatched);
         })
@@ -158,4 +172,12 @@ public static class R2InventoryEndpoints
             !string.IsNullOrWhiteSpace(options.AccountId) &&
             options.HasCredentials;
     }
+
+    private sealed record ParsedInventoryRow(
+        string NormalizedName,
+        int SurahNumber,
+        long SizeBytes,
+        DateTimeOffset InventorySeenAtUtc);
 }
+
+public sealed class R2InventoryEndpointLogCategory;

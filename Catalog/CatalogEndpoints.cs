@@ -15,10 +15,9 @@ public static class CatalogEndpoints
         group.MapPost("/sync", async (
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
-            ILoggerFactory loggerFactory,
+            ILogger<CatalogEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var logger = loggerFactory.CreateLogger("QuranAudioManager.CatalogEndpoints");
             logger.LogInformation("Catalog sync enqueue requested.");
 
             var job = new AppJob
@@ -61,7 +60,7 @@ public static class CatalogEndpoints
 
         group.MapGet("/reciters", async (
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<CatalogEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
             var reciters = await dbContext.Reciters
@@ -81,9 +80,7 @@ public static class CatalogEndpoints
                 })
                 .ToListAsync(cancellationToken);
 
-            loggerFactory
-                .CreateLogger("QuranAudioManager.CatalogEndpoints")
-                .LogInformation("Returned {ReciterCount} catalog reciters.", reciters.Count);
+            logger.LogInformation("Returned {ReciterCount} catalog reciters.", reciters.Count);
 
             return Results.Ok(reciters);
         })
@@ -93,10 +90,9 @@ public static class CatalogEndpoints
         group.MapGet("/reciters/{id:long}", async (
             long id,
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<CatalogEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var logger = loggerFactory.CreateLogger("QuranAudioManager.CatalogEndpoints");
             var reciter = await dbContext.Reciters
                 .AsNoTracking()
                 .Where(reciter => reciter.Id == id)
@@ -110,58 +106,91 @@ public static class CatalogEndpoints
                     reciter.CollectionKind,
                     reciter.DiscoveredSurahCount,
                     reciter.FirstSeenAtUtc,
-                    reciter.LastSeenAtUtc,
-                    Files = reciter.Files
-                        .OrderBy(file => file.SurahNumber)
-                        .Select(file => new
-                        {
-                            file.Id,
-                            file.SurahNumber,
-                            file.SurahName,
-                            file.DurationText,
-                            file.SourceDownloadUrl,
-                            file.SourceExtension,
-                            file.LocalStatus,
-                            file.ValidationStatus,
-                            file.RemoteStatus
-                        })
-                        .ToArray()
+                    reciter.LastSeenAtUtc
                 })
                 .FirstOrDefaultAsync(cancellationToken);
 
             if (reciter is null)
             {
-                logger.LogInformation("Catalog reciter {ReciterId} was not found.", id);
+                logger.LogWarning("Catalog reciter {ReciterId} was not found.", id);
                 return Results.NotFound();
             }
+
+            var files = await dbContext.RecitationFiles
+                .AsNoTracking()
+                .Where(file => file.ReciterId == reciter.Id)
+                .OrderBy(file => file.SurahNumber)
+                .Select(file => new
+                {
+                    file.Id,
+                    file.SurahNumber,
+                    file.SurahName,
+                    file.DurationText,
+                    file.SourceDownloadUrl,
+                    file.SourceExtension,
+                    file.LocalStatus,
+                    file.ValidationStatus,
+                    file.RemoteStatus
+                })
+                .ToListAsync(cancellationToken);
 
             logger.LogInformation(
                 "Returned catalog reciter {ReciterId} ({NormalizedName}) with {FileCount} files.",
                 reciter.Id,
                 reciter.NormalizedName,
-                reciter.Files.Length);
+                files.Count);
 
-            return Results.Ok(reciter);
+            return Results.Ok(new
+            {
+                reciter.Id,
+                reciter.SourceSiteId,
+                reciter.DisplayName,
+                reciter.NormalizedName,
+                reciter.SourcePageUrl,
+                reciter.CollectionKind,
+                reciter.DiscoveredSurahCount,
+                reciter.FirstSeenAtUtc,
+                reciter.LastSeenAtUtc,
+                Files = files
+            });
         })
         .WithName("GetCatalogReciter")
         .WithSummary("Returns one discovered reciter and its discovered files.");
 
         group.MapGet("/missing-from-r2", async (
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<CatalogEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var parsedRemoteObjects = dbContext.RemoteObjects
+            var parsedRemoteObjects = await dbContext.RemoteObjects
                 .AsNoTracking()
-                .Where(remoteObject => remoteObject.ParseStatus == ParseStatus.Parsed);
+                .Where(remoteObject =>
+                    remoteObject.ParseStatus == ParseStatus.Parsed &&
+                    remoteObject.ParsedReciterName != null &&
+                    remoteObject.ParsedSurahNumber != null)
+                .Select(remoteObject => new
+                {
+                    remoteObject.ParsedReciterName,
+                    remoteObject.ParsedSurahNumber
+                })
+                .ToListAsync(cancellationToken);
 
-            var missing = await (
+            var parsedRemoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var remoteObject in parsedRemoteObjects)
+            {
+                if (string.IsNullOrWhiteSpace(remoteObject.ParsedReciterName) ||
+                    remoteObject.ParsedSurahNumber is not { } surahNumber)
+                {
+                    continue;
+                }
+
+                parsedRemoteKeys.Add(BuildRemoteLookupKey(remoteObject.ParsedReciterName, surahNumber));
+            }
+
+            var catalogFiles = await (
                 from file in dbContext.RecitationFiles.AsNoTracking()
                 join reciter in dbContext.Reciters.AsNoTracking()
                     on file.ReciterId equals reciter.Id
-                where !parsedRemoteObjects.Any(remoteObject =>
-                    remoteObject.ParsedReciterName == reciter.NormalizedName &&
-                    remoteObject.ParsedSurahNumber == file.SurahNumber)
                 orderby reciter.NormalizedName, file.SurahNumber
                 select new
                 {
@@ -177,9 +206,11 @@ public static class CatalogEndpoints
                 })
                 .ToListAsync(cancellationToken);
 
-            loggerFactory
-                .CreateLogger("QuranAudioManager.CatalogEndpoints")
-                .LogInformation("Returned {MissingFileCount} catalog files missing from parsed R2 inventory.", missing.Count);
+            var missing = catalogFiles
+                .Where(file => !parsedRemoteKeys.Contains(BuildRemoteLookupKey(file.NormalizedName, file.SurahNumber)))
+                .ToList();
+
+            logger.LogInformation("Returned {MissingFileCount} catalog files missing from parsed R2 inventory.", missing.Count);
 
             return Results.Ok(missing);
         })
@@ -188,4 +219,11 @@ public static class CatalogEndpoints
 
         return endpoints;
     }
+
+    private static string BuildRemoteLookupKey(string normalizedReciterName, int surahNumber)
+    {
+        return $"{normalizedReciterName}|{surahNumber:D3}";
+    }
 }
+
+public sealed class CatalogEndpointLogCategory;

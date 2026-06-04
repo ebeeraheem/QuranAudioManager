@@ -10,10 +10,9 @@ public static class JobEndpoints
         endpoints.MapGet("/api/jobs/{jobId:long}", async (
             long jobId,
             QuranAudioManagerDbContext dbContext,
-            ILoggerFactory loggerFactory,
+            ILogger<JobEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var logger = loggerFactory.CreateLogger("QuranAudioManager.JobEndpoints");
             var job = await dbContext.Jobs
                 .AsNoTracking()
                 .Where(job => job.Id == jobId)
@@ -31,20 +30,7 @@ public static class JobEndpoints
                     job.CreatedAtUtc,
                     job.StartedAtUtc,
                     job.CompletedAtUtc,
-                    job.ErrorMessage,
-                    Events = job.Events
-                        .OrderBy(jobEvent => jobEvent.CreatedAtUtc)
-                        .Select(jobEvent => new
-                        {
-                            jobEvent.Id,
-                            jobEvent.CreatedAtUtc,
-                            jobEvent.Severity,
-                            jobEvent.Message,
-                            jobEvent.RelatedReciterName,
-                            jobEvent.RelatedSurahNumber,
-                            jobEvent.RelatedFileId
-                        })
-                        .ToArray()
+                    job.ErrorMessage
                 })
                 .FirstOrDefaultAsync(cancellationToken);
 
@@ -54,8 +40,40 @@ public static class JobEndpoints
                 return Results.NotFound();
             }
 
-            logger.LogInformation("Returned job {JobId} with status {JobStatus}.", job.Id, job.Status);
-            return Results.Ok(job);
+            var events = await dbContext.JobEvents
+                .AsNoTracking()
+                .Where(jobEvent => jobEvent.JobId == job.Id)
+                .OrderBy(jobEvent => jobEvent.CreatedAtUtc)
+                .Select(jobEvent => new
+                {
+                    jobEvent.Id,
+                    jobEvent.CreatedAtUtc,
+                    jobEvent.Severity,
+                    jobEvent.Message,
+                    jobEvent.RelatedReciterName,
+                    jobEvent.RelatedSurahNumber,
+                    jobEvent.RelatedFileId
+                })
+                .ToListAsync(cancellationToken);
+
+            logger.LogInformation("Returned job {JobId} with status {JobStatus} and {EventCount} events.", job.Id, job.Status, events.Count);
+            return Results.Ok(new
+            {
+                job.Id,
+                job.HangfireJobId,
+                job.Type,
+                job.Status,
+                job.RequestedReciterName,
+                job.TotalCount,
+                job.SucceededCount,
+                job.SkippedCount,
+                job.FailedCount,
+                job.CreatedAtUtc,
+                job.StartedAtUtc,
+                job.CompletedAtUtc,
+                job.ErrorMessage,
+                Events = events
+            });
         })
         .WithName("GetJob")
         .WithSummary("Returns a persisted background job by id.");
@@ -63,3 +81,5 @@ public static class JobEndpoints
         return endpoints;
     }
 }
+
+public sealed class JobEndpointLogCategory;
