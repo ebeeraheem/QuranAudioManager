@@ -10,7 +10,7 @@ The goal is to manage the full lifecycle in one place:
 4. Validate local audio files without converting or repairing them.
 5. Upload only validated missing objects to R2.
 
-Phases 1 through 6 are implemented. These docs describe the current decisions and planned later phases.
+Phases 1 through 7 are implemented. These docs describe the current decisions and planned later phases.
 
 ## Documents
 

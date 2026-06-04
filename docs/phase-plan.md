@@ -261,11 +261,13 @@ Exit criteria:
 
 ## Phase 7 - Upload Validated Missing Files
 
+Status: implemented.
+
 Purpose:
 
 Upload only known-good local MP3 files that are absent from R2.
 
-Planned behavior:
+Implemented behavior:
 
 - Re-check object existence before upload.
 - Require validation status `ValidMp3`.
@@ -274,6 +276,10 @@ Planned behavior:
 - Record uploaded, skipped, and failed counts.
 - Avoid bucket deletes or moves in this phase.
 - Enqueue upload work through Hangfire.
+- Select only files marked `UploadReady`.
+- Mark existing R2 objects as skipped and update local remote status.
+- Update parsed `RemoteObjects` metadata after upload or skip so reports can reflect the latest known state.
+- Keep upload failures visible in durable job events with reciter, surah, and file identifiers.
 
 Endpoints:
 

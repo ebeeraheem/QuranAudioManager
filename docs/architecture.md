@@ -9,9 +9,10 @@
 - QuranicAudio catalog sync and catalog/R2 comparison.
 - Missing audio download jobs.
 - Local audio validation jobs and issue reports.
+- Validated audio upload jobs.
 - App-level background job status.
 
-Upload and review reports are still planned later phases.
+Review reports are still planned for a later phase.
 
 ## Intended Components
 
@@ -113,6 +114,8 @@ Responsible for uploading only approved files:
 - Check R2 object existence before upload.
 - Upload with `audio/mpeg`.
 - Record final result.
+- Avoid deletes and moves.
+- Update local remote-status metadata and parsed R2 inventory after upload or skip.
 
 ## Proposed Local Folder Layout
 

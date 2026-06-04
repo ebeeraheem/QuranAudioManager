@@ -1,4 +1,5 @@
 using Hangfire;
+using QuranAudioManager.AudioUploads;
 using Microsoft.Extensions.Options;
 using QuranAudioManager.AudioValidation;
 using QuranAudioManager.Catalog;
@@ -34,6 +35,7 @@ try
     builder.Services.AddQuranAudioManagerCatalog();
     builder.Services.AddQuranAudioManagerDownloads();
     builder.Services.AddQuranAudioManagerValidation();
+    builder.Services.AddQuranAudioManagerUploads();
 
     var app = builder.Build();
     
@@ -130,6 +132,7 @@ try
     app.MapCatalogEndpoints();
     app.MapDownloadEndpoints();
     app.MapValidationEndpoints();
+    app.MapUploadEndpoints();
 
     app.Run();
 }

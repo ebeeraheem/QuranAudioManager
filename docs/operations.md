@@ -155,6 +155,18 @@ Use:
 
 The validator checks existence, non-empty length, `.mp3` extension, and an MP3-compatible ID3 or frame header. It does not convert, repair, rename, delete, or overwrite local files. Manually supplied local paths must resolve under the configured audio root.
 
+## Validated Audio Uploads
+
+Validated audio uploads run through Hangfire and use `Ebee.Cloudflare.R2`.
+
+Use:
+
+- `POST /api/uploads` to queue uploads for all `UploadReady` files.
+- `POST /api/reciters/{normalizedName}/uploads` to queue uploads for one reciter.
+- `GET /api/uploads/{jobId}` to inspect upload job status and durable events.
+
+The uploader requires `ValidationStatus = ValidMp3` and `RemoteStatus = UploadReady`, re-checks R2 before each upload, uploads with `audio/mpeg`, skips objects that already exist, and never deletes or moves bucket objects.
+
 ## Manual Fix Policy
 
 The app should report issues, not fix them.
