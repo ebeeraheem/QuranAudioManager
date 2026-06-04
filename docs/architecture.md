@@ -33,7 +33,7 @@ Long-running work should run as Hangfire background jobs:
 - Validate local files.
 - Upload ready files.
 
-Hangfire should own job scheduling, execution, retries, and worker coordination. The app should still persist domain-level job summaries and events in SQLite so app restarts do not erase user-facing progress, counts, or audit details.
+Hangfire should own job scheduling, execution, retries, and worker coordination. The app should still persist domain-level job summaries and events in SQL Server so app restarts do not erase user-facing progress, counts, or audit details.
 
 The Hangfire dashboard should be disabled, local-only, or protected until authentication is intentionally added.
 
@@ -109,7 +109,6 @@ Responsible for uploading only approved files:
 ```text
 QuranAudioManager/
   docs/
-  quran-audio-manager.db          # gitignored
   data/                         # gitignored
     audio/
       mishari-rashid-al-afasy/

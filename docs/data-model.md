@@ -1,6 +1,6 @@
 # Data Model
 
-This is the proposed SQLite model for review. Names can change once implementation begins.
+This is the SQL Server-backed application data model.
 
 ## Reciters
 

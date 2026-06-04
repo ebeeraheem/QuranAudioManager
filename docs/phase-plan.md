@@ -9,7 +9,7 @@ Scope:
 - Create a new .NET minimal API project named `QuranAudioManager`.
 - Remove template weather behavior.
 - Add a simple `/api/health` endpoint.
-- Add `.gitignore` entries for large local data folders and SQLite runtime files.
+- Add `.gitignore` entries for large local data folders and local database artifact files.
 - Add planning docs for review.
 
 Exit criteria:
@@ -30,7 +30,7 @@ Implemented work:
 - Added strongly typed options for:
   - QuranicAudio base URL.
   - Local data root.
-  - SQLite database path.
+  - SQL Server connection string.
   - R2 bucket name, account ID, credentials, region, service URL, and key prefix.
   - Respectful scraping limits: request delay, max concurrency, retry count, and timeout.
 - Added safe committed defaults in `appsettings.json`.
@@ -38,30 +38,28 @@ Implemented work:
 - Kept all local payloads under the gitignored default runtime root, `data/`.
 - Added startup validation for non-secret configuration.
 - Added local storage path resolution from the app content root.
-- Startup creates missing runtime directories and validates the database file for:
+- Startup creates missing runtime directories for:
   - `data/`
   - `data/audio/`
-  - `quran-audio-manager.db`
-- Stored audio files separately from the SQLite database:
+- Stored audio files separately from the SQL Server database:
   - `data/audio/{normalized-reciter}/{surah-number}.{extension}`
-  - `quran-audio-manager.db`
 - Expanded `GET /api/health` with non-secret runtime configuration and storage path information.
 
 Resolved decisions:
 
 - The local runtime root defaults to repo-local `data/`.
 - R2 credentials use new `QuranAudioManager` configuration names under the `R2` section.
-- Phase 1 defines the SQLite database path only; EF Core, Dapper, or direct SQLite selection remains a Phase 2 decision.
+- Phase 1 defines database configuration only; provider selection remains a Phase 2 decision.
 - Serilog will be used for structured application logging.
 - Hangfire will be used for background job scheduling and execution.
 
 Exit criteria:
 
 - The app starts with safe defaults and without R2 credentials.
-- Runtime directories are created at startup, but the database file must already exist and is not created or migrated automatically.
+- Runtime directories are created at startup, but the SQL Server database and schema are not created or migrated automatically.
 - Health output confirms resolved runtime paths and whether R2 credentials are configured without exposing secrets.
 
-## Phase 2 - SQLite Schema, Logging, and Job Infrastructure
+## Phase 2 - SQL Server Schema, Logging, and Job Infrastructure
 
 Status: implemented.
 
@@ -79,10 +77,10 @@ Implemented tables:
 
 Implemented approach:
 
-- Added EF Core with SQLite and an initial migration.
+- Added EF Core with SQL Server and an initial migration.
 - Added Serilog as the structured logging provider.
 - Added Hangfire as the background job runner.
-- Configured Hangfire to use the same SQLite database as app data.
+- Configured Hangfire to use the same SQL Server database as app data.
 - Kept Hangfire execution state separate from app-level `Jobs` and `JobEvents`.
 - Kept Hangfire Dashboard disabled by default.
 - Added Swagger UI in development.
@@ -91,16 +89,16 @@ Implemented approach:
 Resolved decisions:
 
 - Use EF Core migrations for schema clarity.
-- Use the configured app SQLite database for Hangfire storage.
+- Use the configured app SQL Server database for Hangfire storage.
 - Do not use the repository pattern. EF Core already provides repository and unit-of-work behavior through `DbContext` and `DbSet`.
 - Application services should inject and use `QuranAudioManagerDbContext` directly.
 - Do not apply migrations or otherwise update the database at application startup. Generate migrations for review, then apply database updates manually.
 
 Exit criteria:
 
-- The project builds with Serilog, Hangfire, EF Core SQLite, and the initial schema migration.
+- The project builds with Serilog, Hangfire, EF Core SQL Server, and the initial schema migration.
 - The app does not apply database migrations at startup.
-- Hangfire is configured against the same database path reported by health.
+- Hangfire is configured against the same SQL Server connection string as app data.
 - Swagger UI is available in development.
 
 ## Phase 3 - R2 Inventory
@@ -115,7 +113,7 @@ Implemented behavior:
 
 - List objects under the configured key prefix, currently expected to be `quran/`.
 - Parse keys shaped like `quran/{normalized-reciter}/{001..114}.mp3`.
-- Store parsed object inventory in SQLite.
+- Store parsed object inventory in SQL Server.
 - Mark unexpected keys separately instead of deleting or moving them.
 - Enqueue the inventory operation through Hangfire and return the app job summary.
 - Use `Ebee.Cloudflare.R2` for Cloudflare R2 access.
@@ -157,7 +155,7 @@ Planned behavior:
 - Extract reciter IDs, display names, and page URLs.
 - Fetch each reciter page with a respectful delay and low concurrency.
 - Extract direct download URLs, surah numbers, names, duration text, and source extension.
-- Upsert catalog data into SQLite.
+- Upsert catalog data into SQL Server.
 - Mark reciters as complete or partial based on discovered surahs.
 - Enqueue catalog sync through Hangfire and record durable job events.
 
@@ -185,7 +183,7 @@ Planned behavior:
 - Preserve original source extension when downloading.
 - Skip existing non-empty local files.
 - Use bounded concurrency and retry with backoff.
-- Record every file status in SQLite.
+- Record every file status in SQL Server.
 - Never overwrite a manually replaced file unless explicitly requested.
 - Enqueue download work through Hangfire.
 

@@ -13,9 +13,8 @@ public sealed class LocalStoragePaths(
     {
         var dataRoot = ResolvePath(_options.DataRoot);
         var audioRoot = ResolvePath(_options.AudioRoot);
-        var databasePath = ResolvePath(_options.DatabasePath);
 
-        return new RuntimeStoragePaths(dataRoot, audioRoot, databasePath);
+        return new RuntimeStoragePaths(dataRoot, audioRoot);
     }
 
     public string GetAudioFilePath(string normalizedReciterName, int surahNumber, string extension)
@@ -49,31 +48,6 @@ public sealed class LocalStoragePaths(
 
         Directory.CreateDirectory(paths.DataRoot);
         Directory.CreateDirectory(paths.AudioRoot);
-
-        var databaseDirectory = Path.GetDirectoryName(paths.DatabasePath);
-        if (!string.IsNullOrWhiteSpace(databaseDirectory))
-        {
-            Directory.CreateDirectory(databaseDirectory);
-        }
-
-        if (!File.Exists(paths.DatabasePath))
-        {
-            throw new InvalidOperationException($"Database file does not exist: {paths.DatabasePath}");
-        }
-    }
-
-    public void ValidateDatabase()
-    {
-        var paths = GetRuntimePaths();
-        
-        try
-        {
-            using var stream = File.Open(paths.DatabasePath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite);
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException($"Database file is not readable and writable: {paths.DatabasePath}", exception);
-        }
     }
 
     private string ResolvePath(string path)

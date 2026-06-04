@@ -1,6 +1,4 @@
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using QuranAudioManager.Storage;
 
 namespace QuranAudioManager.Persistence;
 
@@ -10,13 +8,14 @@ public static class DatabaseRegistration
     {
         services.AddDbContext<QuranAudioManagerDbContext>((serviceProvider, options) =>
         {
-            var paths = serviceProvider.GetRequiredService<ILocalStoragePaths>().GetRuntimePaths();
-            var connectionString = new SqliteConnectionStringBuilder
+            var configuration = serviceProvider.GetRequiredService<IConfiguration>();
+            var connectionString = configuration.GetConnectionString("QuranAudioManager");
+            if (string.IsNullOrWhiteSpace(connectionString))
             {
-                DataSource = paths.DatabasePath
-            }.ToString();
+                throw new InvalidOperationException("Connection string 'QuranAudioManager' is not configured.");
+            }
 
-            options.UseSqlite(connectionString);
+            options.UseSqlServer(connectionString);
         });
 
         return services;

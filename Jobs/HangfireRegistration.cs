@@ -1,8 +1,4 @@
 using Hangfire;
-using Hangfire.Storage.SQLite;
-using Microsoft.Extensions.Options;
-using QuranAudioManager.Configuration;
-using QuranAudioManager.Storage;
 
 namespace QuranAudioManager.Jobs;
 
@@ -12,25 +8,17 @@ public static class HangfireRegistration
     {
         services.AddHangfire((serviceProvider, configuration) =>
         {
-            var paths = serviceProvider.GetRequiredService<ILocalStoragePaths>().GetRuntimePaths();
-            var options = serviceProvider.GetRequiredService<IOptions<HangfireOptions>>().Value;
+            var appConfiguration = serviceProvider.GetRequiredService<IConfiguration>();
+            var connectionString = appConfiguration.GetConnectionString("QuranAudioManager");
+            if (string.IsNullOrWhiteSpace(connectionString))
+            {
+                throw new InvalidOperationException("Connection string 'QuranAudioManager' is not configured.");
+            }
 
-            configuration
-                .SetDataCompatibilityLevel(CompatibilityLevel.Version_180)
-                .UseSimpleAssemblyNameTypeSerializer()
-                .UseRecommendedSerializerSettings()
-                .UseSQLiteStorage(paths.DatabasePath, new SQLiteStorageOptions
-                {
-                    Prefix = "hangfire",
-                    QueuePollInterval = options.QueuePollInterval
-                });
+            configuration.UseSqlServerStorage(connectionString);
         });
 
-        services.AddHangfireServer((serviceProvider, options) =>
-        {
-            var hangfireOptions = serviceProvider.GetRequiredService<IOptions<HangfireOptions>>().Value;
-            options.WorkerCount = hangfireOptions.WorkerCount;
-        });
+        services.AddHangfireServer();
 
         return services;
     }

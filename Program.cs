@@ -33,7 +33,6 @@ try
     
     var localStoragePaths = app.Services.GetRequiredService<ILocalStoragePaths>();
     localStoragePaths.EnsureRuntimeDirectories();
-    localStoragePaths.ValidateDatabase();
 
     if (app.Environment.IsDevelopment())
     {
@@ -42,8 +41,7 @@ try
         app.UseSwaggerUI();
     }
 
-    var hangfireOptions = app.Services.GetRequiredService<IOptions<HangfireOptions>>().Value;
-    if (app.Environment.IsDevelopment() && hangfireOptions.DashboardEnabled)
+    if (app.Environment.IsDevelopment())
     {
         app.UseHangfireDashboard();
     }
@@ -53,13 +51,11 @@ try
     app.MapGet("/api/health", (
         IHostEnvironment environment,
         IOptions<QuranicAudioOptions> quranicAudioOptions,
-        IOptions<R2Options> r2Options,
-        IOptions<HangfireOptions> endpointHangfireOptions) =>
+        IOptions<R2Options> r2Options) =>
     {
         var storage = localStoragePaths.GetRuntimePaths();
         var quranicAudio = quranicAudioOptions.Value;
         var r2 = r2Options.Value;
-        var hangfire = endpointHangfireOptions.Value;
 
         return Results.Ok(new
         {
@@ -78,17 +74,15 @@ try
             Storage = storage,
             Database = new
             {
-                Provider = "SQLite",
+                Provider = "SQL Server",
                 MigrationsAvailable = true,
                 AppliesMigrationsAtStartup = false
             },
             Hangfire = new
             {
-                Storage = "SQLite",
+                Storage = "SQL Server",
                 UsesAppDatabase = true,
-                hangfire.WorkerCount,
-                hangfire.QueuePollInterval,
-                DashboardEnabled = app.Environment.IsDevelopment() && hangfire.DashboardEnabled
+                DashboardEnabled = app.Environment.IsDevelopment()
             },
             R2 = new
             {

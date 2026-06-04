@@ -59,7 +59,7 @@ public static class R2InventoryEndpoints
         })
         .WithName("StartR2Inventory")
         .WithSummary("Queues an R2 inventory sync job.")
-        .WithDescription("Lists configured R2 bucket objects under the configured key prefix and stores the latest inventory in SQLite.");
+        .WithDescription("Lists configured R2 bucket objects under the configured key prefix and stores the latest inventory in SQL Server.");
 
         group.MapGet("/reciters", async (
             QuranAudioManagerDbContext dbContext,

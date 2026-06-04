@@ -23,7 +23,7 @@ The project `.gitignore` excludes:
 - `downloads/`
 - `output/`
 - `staging/`
-- SQLite runtime files
+- Local database artifact files
 - local appsettings and secret files
 
 ## Credentials
@@ -51,17 +51,16 @@ dotnet user-secrets set "R2:BucketName" "<bucket-name>"
 
 ## Runtime Paths
 
-Default local paths are:
+Default local storage paths are:
 
 - `data/`
 - `data/audio/`
-- `quran-audio-manager.db`
 
 Relative paths are resolved from the app content root. Absolute paths can be supplied through configuration if the runtime data should live outside the repository.
 
 Runtime data uses lowercase `data/`. Source files for EF Core live under `Persistence/` to avoid case-insensitive `Data`/`data` confusion on Windows.
 
-The app creates missing runtime directories at startup, then validates that the configured database file already exists and is readable/writable. It does not create, migrate, or update the database file automatically.
+The app creates missing runtime directories at startup. It does not create, migrate, or update the SQL Server database automatically.
 
 ## Logging
 
@@ -85,11 +84,11 @@ Hangfire should handle:
 - Retry behavior for transient failures.
 - Worker coordination and job execution state.
 
-The app should still store user-facing job summaries and events in SQLite. Hangfire's internal job state should not replace the app-level `Jobs` and `JobEvents` reporting model.
+The app should still store user-facing job summaries and events in SQL Server. Hangfire's internal job state should not replace the app-level `Jobs` and `JobEvents` reporting model.
 
-Hangfire uses the same SQLite database as app data:
+Hangfire uses the same SQL Server database as app data:
 
-- `quran-audio-manager.db`
+- `ConnectionStrings:QuranAudioManager`
 
 The Hangfire Dashboard should remain disabled, local-only, or protected until authentication is deliberately added.
 
@@ -107,6 +106,8 @@ Database updates are manual review steps:
 
 Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup database update APIs from application startup code.
 
+Hangfire SQL Server schema preparation is disabled at startup. Review and apply the required Hangfire SQL Server schema manually before running background jobs.
+
 ## R2 Permissions Needed
 
 The token should be able to:
@@ -117,7 +118,7 @@ The token should be able to:
 
 Delete and move permissions are not needed for the main workflow.
 
-R2 access uses the `Ebee.Cloudflare.R2` package. Inventory runs through Hangfire and writes parsed objects to the app SQLite database.
+R2 access uses the `Ebee.Cloudflare.R2` package. Inventory runs through Hangfire and writes parsed objects to the app SQL Server database.
 
 ## Manual Fix Policy
 
