@@ -18,6 +18,8 @@ public sealed class R2Options
 
     public string KeyPrefix { get; init; } = "quran";
 
+    public int UploadConcurrency { get; init; } = 2;
+
     public bool HasCredentials =>
         !string.IsNullOrWhiteSpace(AccessKeyId) &&
         !string.IsNullOrWhiteSpace(SecretAccessKey);

@@ -61,7 +61,7 @@ public static class ValidationEndpoints
             ILogger<ValidationEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
-            var issues = await (
+            var issueRows = await (
                 from file in dbContext.RecitationFiles.AsNoTracking()
                 join reciter in dbContext.Reciters.AsNoTracking()
                     on file.ReciterId equals reciter.Id
@@ -71,6 +71,90 @@ public static class ValidationEndpoints
                         file.LocalStatus != LocalFileStatus.NotPlanned ||
                         file.LocalPath != null)
                 orderby file.ValidationStatus, reciter.NormalizedName, file.SurahNumber
+                select new
+                {
+                    file.Id,
+                    file.ReciterId,
+                    ReciterName = reciter.DisplayName,
+                    reciter.NormalizedName,
+                    reciter.CollectionKind,
+                    reciter.DiscoveredSurahCount,
+                    file.SurahNumber,
+                    file.SurahName,
+                    file.LocalPath,
+                    file.LocalStatus,
+                    file.ValidationStatus,
+                    file.RemoteStatus,
+                    file.ErrorMessage,
+                    file.LastDownloadedAtUtc,
+                    file.LastValidatedAtUtc
+                })
+                .ToListAsync(cancellationToken);
+
+            var issues = issueRows
+                .GroupBy(row => new
+                {
+                    row.ReciterId,
+                    row.ReciterName,
+                    row.NormalizedName,
+                    row.CollectionKind,
+                    row.DiscoveredSurahCount
+                })
+                .Select(grouping => new
+                {
+                    grouping.Key.ReciterId,
+                    grouping.Key.ReciterName,
+                    grouping.Key.NormalizedName,
+                    grouping.Key.CollectionKind,
+                    grouping.Key.DiscoveredSurahCount,
+                    IssueCount = grouping.Count()
+                })
+                .OrderBy(row => row.NormalizedName)
+                .ToList();
+
+            logger.LogInformation(
+                "Returned {ValidationIssueReciterCount} reciters with {ValidationIssueCount} validation issues.",
+                issues.Count,
+                issueRows.Count);
+            return Results.Ok(issues);
+        })
+        .WithName("GetValidationIssues")
+        .WithSummary("Returns reciter-level counts for local audio files that are missing, invalid, unreadable, or still pending validation.");
+
+        endpoints.MapGet("/api/reciters/{normalizedName}/validation/issues", async (
+            string normalizedName,
+            QuranAudioManagerDbContext dbContext,
+            ILogger<ValidationEndpointLogCategory> logger,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedReciterName = normalizedName.Trim();
+            if (string.IsNullOrWhiteSpace(requestedReciterName))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["normalizedName"] = ["A normalized reciter name is required."]
+                });
+            }
+
+            var reciterExists = await dbContext.Reciters
+                .AsNoTracking()
+                .AnyAsync(reciter => reciter.NormalizedName == requestedReciterName, cancellationToken);
+            if (!reciterExists)
+            {
+                return Results.NotFound();
+            }
+
+            var issues = await (
+                from file in dbContext.RecitationFiles.AsNoTracking()
+                join reciter in dbContext.Reciters.AsNoTracking()
+                    on file.ReciterId equals reciter.Id
+                where reciter.NormalizedName == requestedReciterName &&
+                    file.ValidationStatus != ValidationStatus.ValidMp3 &&
+                    (file.RemoteStatus == RemoteStatus.MissingFromR2 ||
+                        file.RemoteStatus == RemoteStatus.UploadReady ||
+                        file.LocalStatus != LocalFileStatus.NotPlanned ||
+                        file.LocalPath != null)
+                orderby file.ValidationStatus, file.SurahNumber
                 select new
                 {
                     file.Id,
@@ -89,11 +173,15 @@ public static class ValidationEndpoints
                 })
                 .ToListAsync(cancellationToken);
 
-            logger.LogInformation("Returned {ValidationIssueCount} validation issues.", issues.Count);
+            logger.LogInformation(
+                "Returned {ValidationIssueCount} validation issues for reciter {NormalizedName}.",
+                issues.Count,
+                requestedReciterName);
             return Results.Ok(issues);
         })
-        .WithName("GetValidationIssues")
-        .WithSummary("Returns local audio files that are missing, invalid, unreadable, or still pending validation.");
+        .WithTags("Validation")
+        .WithName("GetReciterValidationIssues")
+        .WithSummary("Returns one reciter's local audio files that are missing, invalid, unreadable, or still pending validation.");
 
         endpoints.MapPatch("/api/files/{id:long}/manual-status", async (
             long id,
@@ -190,6 +278,7 @@ public static class ValidationEndpoints
                 file.LastValidatedAtUtc
             });
         })
+        .WithTags("Validation")
         .WithName("UpdateManualFileStatus")
         .WithSummary("Updates local file status metadata after manual correction.");
 

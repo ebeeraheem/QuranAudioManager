@@ -6,6 +6,8 @@ public static class HangfireRegistration
 {
     public static IServiceCollection AddQuranAudioManagerHangfire(this IServiceCollection services)
     {
+        services.AddSingleton<BackgroundOperationThrottles>();
+
         services.AddHangfire((serviceProvider, configuration) =>
         {
             var appConfiguration = serviceProvider.GetRequiredService<IConfiguration>();

@@ -197,6 +197,8 @@ public static class CatalogEndpoints
                     file.ReciterId,
                     ReciterName = reciter.DisplayName,
                     reciter.NormalizedName,
+                    reciter.CollectionKind,
+                    reciter.DiscoveredSurahCount,
                     file.Id,
                     file.SurahNumber,
                     file.SurahName,
@@ -210,12 +212,119 @@ public static class CatalogEndpoints
                 .Where(file => !parsedRemoteKeys.Contains(BuildRemoteLookupKey(file.NormalizedName, file.SurahNumber)))
                 .ToList();
 
-            logger.LogInformation("Returned {MissingFileCount} catalog files missing from parsed R2 inventory.", missing.Count);
+            var reciters = missing
+                .GroupBy(file => new
+                {
+                    file.ReciterId,
+                    file.ReciterName,
+                    file.NormalizedName,
+                    file.CollectionKind,
+                    file.DiscoveredSurahCount
+                })
+                .Select(grouping => new
+                {
+                    grouping.Key.ReciterId,
+                    grouping.Key.ReciterName,
+                    grouping.Key.NormalizedName,
+                    grouping.Key.CollectionKind,
+                    grouping.Key.DiscoveredSurahCount,
+                    MissingFileCount = grouping.Count()
+                })
+                .OrderBy(row => row.NormalizedName)
+                .ToList();
+
+            logger.LogInformation(
+                "Returned {MissingReciterCount} reciters with {MissingFileCount} catalog files missing from parsed R2 inventory.",
+                reciters.Count,
+                missing.Count);
+
+            return Results.Ok(reciters);
+        })
+        .WithName("GetCatalogMissingFromR2")
+        .WithSummary("Returns reciter-level counts for catalog files that are not present in parsed R2 inventory.");
+
+        endpoints.MapGet("/api/reciters/{normalizedName}/catalog/missing-from-r2", async (
+            string normalizedName,
+            QuranAudioManagerDbContext dbContext,
+            ILogger<CatalogEndpointLogCategory> logger,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedReciterName = normalizedName.Trim();
+            if (string.IsNullOrWhiteSpace(requestedReciterName))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["normalizedName"] = ["A normalized reciter name is required."]
+                });
+            }
+
+            var reciterExists = await dbContext.Reciters
+                .AsNoTracking()
+                .AnyAsync(reciter => reciter.NormalizedName == requestedReciterName, cancellationToken);
+            if (!reciterExists)
+            {
+                return Results.NotFound();
+            }
+
+            var parsedRemoteObjects = await dbContext.RemoteObjects
+                .AsNoTracking()
+                .Where(remoteObject =>
+                    remoteObject.ParseStatus == ParseStatus.Parsed &&
+                    remoteObject.ParsedReciterName != null &&
+                    remoteObject.ParsedSurahNumber != null)
+                .Select(remoteObject => new
+                {
+                    remoteObject.ParsedReciterName,
+                    remoteObject.ParsedSurahNumber
+                })
+                .ToListAsync(cancellationToken);
+
+            var parsedRemoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var remoteObject in parsedRemoteObjects)
+            {
+                if (string.IsNullOrWhiteSpace(remoteObject.ParsedReciterName) ||
+                    remoteObject.ParsedSurahNumber is not { } surahNumber)
+                {
+                    continue;
+                }
+
+                parsedRemoteKeys.Add(BuildRemoteLookupKey(remoteObject.ParsedReciterName, surahNumber));
+            }
+
+            var catalogFiles = await (
+                from file in dbContext.RecitationFiles.AsNoTracking()
+                join reciter in dbContext.Reciters.AsNoTracking()
+                    on file.ReciterId equals reciter.Id
+                where reciter.NormalizedName == requestedReciterName
+                orderby file.SurahNumber
+                select new
+                {
+                    file.ReciterId,
+                    ReciterName = reciter.DisplayName,
+                    reciter.NormalizedName,
+                    file.Id,
+                    file.SurahNumber,
+                    file.SurahName,
+                    file.DurationText,
+                    file.SourceDownloadUrl,
+                    file.SourceExtension
+                })
+                .ToListAsync(cancellationToken);
+
+            var missing = catalogFiles
+                .Where(file => !parsedRemoteKeys.Contains(BuildRemoteLookupKey(file.NormalizedName, file.SurahNumber)))
+                .ToList();
+
+            logger.LogInformation(
+                "Returned {MissingFileCount} catalog files missing from parsed R2 inventory for reciter {NormalizedName}.",
+                missing.Count,
+                requestedReciterName);
 
             return Results.Ok(missing);
         })
-        .WithName("GetCatalogMissingFromR2")
-        .WithSummary("Returns discovered catalog files that are not present in parsed R2 inventory.");
+        .WithTags("Catalog")
+        .WithName("GetReciterCatalogMissingFromR2")
+        .WithSummary("Returns one reciter's catalog files that are not present in parsed R2 inventory.");
 
         return endpoints;
     }

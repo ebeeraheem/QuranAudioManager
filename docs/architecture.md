@@ -23,12 +23,13 @@ These operations stay as Hangfire jobs:
 - `POST /api/uploads`
 - `POST /api/reciters/{normalizedName}/uploads`
 
+Download concurrency is enforced across all running download jobs through `QuranicAudio:DownloadConcurrency`. Upload concurrency is enforced across all running upload jobs through `R2:UploadConcurrency`.
+
 ## Immediate Operations
 
 These operations run inline:
 
-- `GET /api/health`
-- Job status reads.
+- Job status reads and cooperative cancellation requests.
 - Catalog and R2 inventory reports.
 - Validation issue reads.
 - Manual file metadata updates.

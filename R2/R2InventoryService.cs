@@ -50,7 +50,7 @@ public sealed class R2InventoryService(
         try
         {
             var inventorySeenAtUtc = DateTimeOffset.UtcNow;
-            var listedObjects = await ListObjectsAsync(CancellationToken.None);
+            var listedObjects = await ListObjectsAsync(job.Id, CancellationToken.None);
 
             job.TotalCount = listedObjects.Count;
             logger.LogInformation(
@@ -60,6 +60,11 @@ public sealed class R2InventoryService(
 
             foreach (var parsedObject in listedObjects.Select(listedObject => ParseObject(listedObject, inventorySeenAtUtc)))
             {
+                if (await IsCancellationRequestedAsync(job.Id, CancellationToken.None))
+                {
+                    break;
+                }
+
                 var existing = await dbContext.RemoteObjects
                     .FirstOrDefaultAsync(remoteObject =>
                         remoteObject.BucketName == parsedObject.BucketName &&
@@ -77,12 +82,17 @@ public sealed class R2InventoryService(
                 job.SucceededCount++;
             }
 
-            job.Status = JobStatus.Completed;
+            var cancellationRequestedAtUtc = await GetCancellationRequestedAtUtcAsync(job.Id, CancellationToken.None);
+            job.CancellationRequestedAtUtc = cancellationRequestedAtUtc;
+            job.Status = cancellationRequestedAtUtc is not null ? JobStatus.Cancelled : JobStatus.Completed;
             job.CompletedAtUtc = DateTimeOffset.UtcNow;
             dbContext.JobEvents.Add(new JobEvent
             {
                 JobId = job.Id,
-                Message = $"R2 inventory completed. {job.SucceededCount} objects listed."
+                Severity = job.Status == JobStatus.Completed ? JobEventSeverity.Information : JobEventSeverity.Warning,
+                Message = job.Status == JobStatus.Cancelled
+                    ? $"R2 inventory cancelled. {job.SucceededCount} objects listed before cancellation."
+                    : $"R2 inventory completed. {job.SucceededCount} objects listed."
             });
 
             await dbContext.SaveChangesAsync();
@@ -106,13 +116,18 @@ public sealed class R2InventoryService(
         }
     }
 
-    private async Task<List<R2ObjectInfoResponse>> ListObjectsAsync(CancellationToken cancellationToken)
+    private async Task<List<R2ObjectInfoResponse>> ListObjectsAsync(long jobId, CancellationToken cancellationToken)
     {
         var results = new List<R2ObjectInfoResponse>();
         string? continuationToken = null;
 
         do
         {
+            if (await IsCancellationRequestedAsync(jobId, cancellationToken))
+            {
+                break;
+            }
+
             var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
             {
                 BucketName = _options.BucketName,
@@ -129,6 +144,24 @@ public sealed class R2InventoryService(
         while (!string.IsNullOrWhiteSpace(continuationToken));
 
         return results;
+    }
+
+    private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc != null || job.Status == JobStatus.Cancelled)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<DateTimeOffset?> GetCancellationRequestedAtUtcAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private RemoteObject ParseObject(R2ObjectInfoResponse listedObject, DateTimeOffset inventorySeenAtUtc)

@@ -117,11 +117,6 @@ public static class R2InventoryEndpoints
                 {
                     NormalizedName = grouping.Key,
                     SurahCount = grouping.Select(remoteObject => remoteObject.SurahNumber).Distinct().Count(),
-                    Surahs = grouping
-                        .Select(remoteObject => remoteObject.SurahNumber)
-                        .Distinct()
-                        .OrderBy(surahNumber => surahNumber)
-                        .ToArray(),
                     TotalSizeBytes = grouping.Sum(remoteObject => remoteObject.SizeBytes),
                     LastInventorySeenAtUtc = grouping.Max(remoteObject => remoteObject.InventorySeenAtUtc)
                 })
@@ -134,6 +129,52 @@ public static class R2InventoryEndpoints
         })
         .WithName("GetR2InventoryReciters")
         .WithSummary("Returns parsed reciters found in the latest R2 inventory.");
+
+        endpoints.MapGet("/api/reciters/{normalizedName}/r2/inventory", async (
+            string normalizedName,
+            QuranAudioManagerDbContext dbContext,
+            ILogger<R2InventoryEndpointLogCategory> logger,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedReciterName = normalizedName.Trim();
+            if (string.IsNullOrWhiteSpace(requestedReciterName))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["normalizedName"] = ["A normalized reciter name is required."]
+                });
+            }
+
+            var objects = await dbContext.RemoteObjects
+                .AsNoTracking()
+                .Where(remoteObject =>
+                    remoteObject.ParseStatus == ParseStatus.Parsed &&
+                    remoteObject.ParsedReciterName == requestedReciterName &&
+                    remoteObject.ParsedSurahNumber != null)
+                .OrderBy(remoteObject => remoteObject.ParsedSurahNumber)
+                .Select(remoteObject => new
+                {
+                    remoteObject.BucketName,
+                    remoteObject.Key,
+                    remoteObject.ParsedReciterName,
+                    remoteObject.ParsedSurahNumber,
+                    remoteObject.SizeBytes,
+                    remoteObject.ETag,
+                    remoteObject.LastModifiedAtUtc,
+                    remoteObject.InventorySeenAtUtc
+                })
+                .ToListAsync(cancellationToken);
+
+            logger.LogInformation(
+                "Returned {ObjectCount} parsed R2 inventory objects for reciter {NormalizedName}.",
+                objects.Count,
+                requestedReciterName);
+
+            return Results.Ok(objects);
+        })
+        .WithTags("R2 Inventory")
+        .WithName("GetReciterR2Inventory")
+        .WithSummary("Returns parsed R2 inventory objects for one reciter.");
 
         group.MapGet("/unmatched", async (
             QuranAudioManagerDbContext dbContext,

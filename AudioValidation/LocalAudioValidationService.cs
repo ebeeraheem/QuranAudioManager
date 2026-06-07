@@ -47,6 +47,11 @@ public sealed class LocalAudioValidationService(
             var results = new List<ValidationResult>(candidates.Count);
             foreach (var candidate in candidates)
             {
+                if (await IsCancellationRequestedAsync(job.Id, CancellationToken.None))
+                {
+                    break;
+                }
+
                 var result = await ValidateCandidateAsync(candidate, CancellationToken.None);
                 results.Add(result);
 
@@ -96,14 +101,20 @@ public sealed class LocalAudioValidationService(
             job.SucceededCount = results.Count(result => result.Status == ValidationStatus.ValidMp3);
             job.FailedCount = results.Count - job.SucceededCount;
             job.SkippedCount = 0;
-            job.Status = JobStatus.Completed;
+            var cancellationRequestedAtUtc = await GetCancellationRequestedAtUtcAsync(job.Id, CancellationToken.None);
+            job.CancellationRequestedAtUtc = cancellationRequestedAtUtc;
+            job.Status = cancellationRequestedAtUtc is not null ? JobStatus.Cancelled : JobStatus.Completed;
             job.CompletedAtUtc = DateTimeOffset.UtcNow;
 
             dbContext.JobEvents.Add(new JobEvent
             {
                 JobId = job.Id,
-                Severity = job.FailedCount == 0 ? JobEventSeverity.Information : JobEventSeverity.Warning,
-                Message = $"Local audio validation finished. {job.SucceededCount} valid, {job.FailedCount} issues."
+                Severity = job.Status == JobStatus.Completed && job.FailedCount == 0
+                    ? JobEventSeverity.Information
+                    : JobEventSeverity.Warning,
+                Message = job.Status == JobStatus.Cancelled
+                    ? $"Local audio validation cancelled. {job.SucceededCount} valid, {job.FailedCount} issues before cancellation."
+                    : $"Local audio validation finished. {job.SucceededCount} valid, {job.FailedCount} issues."
             });
 
             await dbContext.SaveChangesAsync();
@@ -176,6 +187,24 @@ public sealed class LocalAudioValidationService(
         }
 
         return candidates;
+    }
+
+    private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc != null || job.Status == JobStatus.Cancelled)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<DateTimeOffset?> GetCancellationRequestedAtUtcAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private static async Task<ValidationResult> ValidateCandidateAsync(

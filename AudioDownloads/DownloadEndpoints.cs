@@ -9,7 +9,11 @@ public static class DownloadEndpoints
 {
     public static IEndpointRouteBuilder MapDownloadEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapPost("/api/downloads", async (
+        var group = endpoints.MapGroup("/api/downloads")
+            .WithTags("Downloads");
+
+        group.MapPost("", async (
+            bool? includePartialRecitations,
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
             ILogger<DownloadEndpointLogCategory> logger,
@@ -18,6 +22,7 @@ public static class DownloadEndpoints
                 backgroundJobClient,
                 logger,
                 requestedReciterName: null,
+                includePartialRecitations: includePartialRecitations ?? false,
                 cancellationToken))
         .WithName("StartDownloads")
         .WithSummary("Queues downloads for catalog files missing from R2 and not present locally.");
@@ -44,7 +49,7 @@ public static class DownloadEndpoints
 
             if (!reciterExists)
             {
-                logger.LogInformation(
+                logger.LogWarning(
                     "Download enqueue rejected because reciter {NormalizedReciterName} was not found.",
                     requestedReciterName);
 
@@ -56,86 +61,12 @@ public static class DownloadEndpoints
                 backgroundJobClient,
                 logger,
                 requestedReciterName,
+                includePartialRecitations: true,
                 cancellationToken);
         })
+        .WithTags("Downloads")
         .WithName("StartReciterDownloads")
         .WithSummary("Queues downloads for one reciter's catalog files missing from R2 and not present locally.");
-
-        endpoints.MapGet("/api/downloads/{jobId:long}", async (
-            long jobId,
-            QuranAudioManagerDbContext dbContext,
-            ILogger<DownloadEndpointLogCategory> logger,
-            CancellationToken cancellationToken) =>
-        {
-            var job = await dbContext.Jobs
-                .AsNoTracking()
-                .Where(job => job.Id == jobId && job.Type == JobType.Download)
-                .Select(job => new
-                {
-                    job.Id,
-                    job.HangfireJobId,
-                    job.Type,
-                    job.Status,
-                    job.RequestedReciterName,
-                    job.TotalCount,
-                    job.SucceededCount,
-                    job.SkippedCount,
-                    job.FailedCount,
-                    job.CreatedAtUtc,
-                    job.StartedAtUtc,
-                    job.CompletedAtUtc,
-                    job.ErrorMessage
-                })
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (job is null)
-            {
-                logger.LogInformation("Download job {JobId} was not found.", jobId);
-                return Results.NotFound();
-            }
-
-            var events = await dbContext.JobEvents
-                .AsNoTracking()
-                .Where(jobEvent => jobEvent.JobId == job.Id)
-                .OrderBy(jobEvent => jobEvent.CreatedAtUtc)
-                .Select(jobEvent => new
-                {
-                    jobEvent.Id,
-                    jobEvent.CreatedAtUtc,
-                    jobEvent.Severity,
-                    jobEvent.Message,
-                    jobEvent.RelatedReciterName,
-                    jobEvent.RelatedSurahNumber,
-                    jobEvent.RelatedFileId
-                })
-                .ToListAsync(cancellationToken);
-
-            logger.LogInformation(
-                "Returned download job {JobId} with status {JobStatus} and {EventCount} events.",
-                job.Id,
-                job.Status,
-                events.Count);
-
-            return Results.Ok(new
-            {
-                job.Id,
-                job.HangfireJobId,
-                job.Type,
-                job.Status,
-                job.RequestedReciterName,
-                job.TotalCount,
-                job.SucceededCount,
-                job.SkippedCount,
-                job.FailedCount,
-                job.CreatedAtUtc,
-                job.StartedAtUtc,
-                job.CompletedAtUtc,
-                job.ErrorMessage,
-                Events = events
-            });
-        })
-        .WithName("GetDownloadJob")
-        .WithSummary("Returns a persisted download job by id.");
 
         return endpoints;
     }
@@ -145,13 +76,15 @@ public static class DownloadEndpoints
         IBackgroundJobClient backgroundJobClient,
         ILogger<DownloadEndpointLogCategory> logger,
         string? requestedReciterName,
+        bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
         var job = new AppJob
         {
             Type = JobType.Download,
             Status = JobStatus.Queued,
-            RequestedReciterName = requestedReciterName
+            RequestedReciterName = requestedReciterName,
+            IncludePartialRecitations = includePartialRecitations
         };
 
         dbContext.Jobs.Add(job);
@@ -165,7 +98,7 @@ public static class DownloadEndpoints
         {
             JobId = job.Id,
             Message = requestedReciterName is null
-                ? "Missing audio download job queued."
+                ? $"Missing audio download job queued. Include partial recitations: {includePartialRecitations}."
                 : $"Missing audio download job queued for reciter '{requestedReciterName}'."
         });
 
@@ -177,13 +110,14 @@ public static class DownloadEndpoints
             job.HangfireJobId,
             requestedReciterName);
 
-        return Results.Accepted($"/api/downloads/{job.Id}", new
+        return Results.Accepted($"/api/jobs/{job.Id}", new
         {
             job.Id,
             job.HangfireJobId,
             job.Type,
             job.Status,
-            job.RequestedReciterName
+            job.RequestedReciterName,
+            job.IncludePartialRecitations
         });
     }
 }

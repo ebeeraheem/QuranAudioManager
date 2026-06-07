@@ -11,7 +11,11 @@ public static class UploadEndpoints
 {
     public static IEndpointRouteBuilder MapUploadEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapPost("/api/uploads", async (
+        var group = endpoints.MapGroup("/api/uploads")
+            .WithTags("Uploads");
+
+        group.MapPost("", async (
+            bool? includePartialRecitations,
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
             IOptions<ConfigR2Options> r2Options,
@@ -22,6 +26,7 @@ public static class UploadEndpoints
                 r2Options.Value,
                 logger,
                 requestedReciterName: null,
+                includePartialRecitations: includePartialRecitations ?? false,
                 cancellationToken))
         .WithName("StartUploads")
         .WithSummary("Queues uploads for validated local MP3 files that are missing from R2.");
@@ -62,86 +67,12 @@ public static class UploadEndpoints
                 r2Options.Value,
                 logger,
                 requestedReciterName,
+                includePartialRecitations: true,
                 cancellationToken);
         })
+        .WithTags("Uploads")
         .WithName("StartReciterUploads")
         .WithSummary("Queues uploads for one reciter's validated local MP3 files missing from R2.");
-
-        endpoints.MapGet("/api/uploads/{jobId:long}", async (
-            long jobId,
-            QuranAudioManagerDbContext dbContext,
-            ILogger<UploadEndpointLogCategory> logger,
-            CancellationToken cancellationToken) =>
-        {
-            var job = await dbContext.Jobs
-                .AsNoTracking()
-                .Where(job => job.Id == jobId && job.Type == JobType.Upload)
-                .Select(job => new
-                {
-                    job.Id,
-                    job.HangfireJobId,
-                    job.Type,
-                    job.Status,
-                    job.RequestedReciterName,
-                    job.TotalCount,
-                    job.SucceededCount,
-                    job.SkippedCount,
-                    job.FailedCount,
-                    job.CreatedAtUtc,
-                    job.StartedAtUtc,
-                    job.CompletedAtUtc,
-                    job.ErrorMessage
-                })
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (job is null)
-            {
-                logger.LogWarning("Upload job {JobId} was not found.", jobId);
-                return Results.NotFound();
-            }
-
-            var events = await dbContext.JobEvents
-                .AsNoTracking()
-                .Where(jobEvent => jobEvent.JobId == job.Id)
-                .OrderBy(jobEvent => jobEvent.CreatedAtUtc)
-                .Select(jobEvent => new
-                {
-                    jobEvent.Id,
-                    jobEvent.CreatedAtUtc,
-                    jobEvent.Severity,
-                    jobEvent.Message,
-                    jobEvent.RelatedReciterName,
-                    jobEvent.RelatedSurahNumber,
-                    jobEvent.RelatedFileId
-                })
-                .ToListAsync(cancellationToken);
-
-            logger.LogInformation(
-                "Returned upload job {JobId} with status {JobStatus} and {EventCount} events.",
-                job.Id,
-                job.Status,
-                events.Count);
-
-            return Results.Ok(new
-            {
-                job.Id,
-                job.HangfireJobId,
-                job.Type,
-                job.Status,
-                job.RequestedReciterName,
-                job.TotalCount,
-                job.SucceededCount,
-                job.SkippedCount,
-                job.FailedCount,
-                job.CreatedAtUtc,
-                job.StartedAtUtc,
-                job.CompletedAtUtc,
-                job.ErrorMessage,
-                Events = events
-            });
-        })
-        .WithName("GetUploadJob")
-        .WithSummary("Returns a persisted upload job by id.");
 
         return endpoints;
     }
@@ -152,6 +83,7 @@ public static class UploadEndpoints
         ConfigR2Options r2Options,
         ILogger<UploadEndpointLogCategory> logger,
         string? requestedReciterName,
+        bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
         if (!IsR2Configured(r2Options))
@@ -172,7 +104,8 @@ public static class UploadEndpoints
         {
             Type = JobType.Upload,
             Status = JobStatus.Queued,
-            RequestedReciterName = requestedReciterName
+            RequestedReciterName = requestedReciterName,
+            IncludePartialRecitations = includePartialRecitations
         };
 
         dbContext.Jobs.Add(job);
@@ -186,7 +119,7 @@ public static class UploadEndpoints
         {
             JobId = job.Id,
             Message = requestedReciterName is null
-                ? "Validated audio upload job queued."
+                ? $"Validated audio upload job queued. Include partial recitations: {includePartialRecitations}."
                 : $"Validated audio upload job queued for reciter '{requestedReciterName}'."
         });
 
@@ -198,13 +131,14 @@ public static class UploadEndpoints
             job.HangfireJobId,
             requestedReciterName);
 
-        return Results.Accepted($"/api/uploads/{job.Id}", new
+        return Results.Accepted($"/api/jobs/{job.Id}", new
         {
             job.Id,
             job.HangfireJobId,
             job.Type,
             job.Status,
-            job.RequestedReciterName
+            job.RequestedReciterName,
+            job.IncludePartialRecitations
         });
     }
 

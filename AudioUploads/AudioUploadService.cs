@@ -3,6 +3,7 @@ using Ebee.Cloudflare.R2.Objects.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using QuranAudioManager.Domain;
+using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
 using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
 
@@ -12,6 +13,7 @@ public sealed class AudioUploadService(
     IR2Client r2Client,
     QuranAudioManagerDbContext dbContext,
     IOptions<ConfigR2Options> options,
+    BackgroundOperationThrottles throttles,
     ILogger<AudioUploadService> logger)
 {
     private const string AudioMpegContentType = "audio/mpeg";
@@ -53,7 +55,10 @@ public sealed class AudioUploadService(
 
         try
         {
-            var candidates = await LoadUploadCandidatesAsync(job.RequestedReciterName, CancellationToken.None);
+            var candidates = await LoadUploadCandidatesAsync(
+                job.RequestedReciterName,
+                job.IncludePartialRecitations,
+                CancellationToken.None);
             job.TotalCount = candidates.Count;
             await dbContext.SaveChangesAsync();
 
@@ -65,6 +70,11 @@ public sealed class AudioUploadService(
             var results = new List<UploadResult>(candidates.Count);
             foreach (var candidate in candidates)
             {
+                if (await IsCancellationRequestedAsync(job.Id, CancellationToken.None))
+                {
+                    break;
+                }
+
                 var result = await ProcessCandidateAsync(job.Id, candidate, CancellationToken.None);
                 results.Add(result);
             }
@@ -72,14 +82,20 @@ public sealed class AudioUploadService(
             job.SucceededCount = results.Count(result => result.Status == RemoteStatus.Uploaded);
             job.SkippedCount = results.Count(result => result.Status == RemoteStatus.ExistsInR2);
             job.FailedCount = results.Count(result => result.Status == RemoteStatus.UploadFailed);
-            job.Status = job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
+            var cancellationRequestedAtUtc = await GetCancellationRequestedAtUtcAsync(job.Id, CancellationToken.None);
+            job.CancellationRequestedAtUtc = cancellationRequestedAtUtc;
+            job.Status = cancellationRequestedAtUtc is not null
+                ? JobStatus.Cancelled
+                : job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
             job.CompletedAtUtc = DateTimeOffset.UtcNow;
 
             dbContext.JobEvents.Add(new JobEvent
             {
                 JobId = job.Id,
-                Severity = job.FailedCount == 0 ? JobEventSeverity.Information : JobEventSeverity.Warning,
-                Message = $"Upload finished. {job.SucceededCount} uploaded, {job.SkippedCount} skipped, {job.FailedCount} failed."
+                Severity = job.Status == JobStatus.Completed ? JobEventSeverity.Information : JobEventSeverity.Warning,
+                Message = job.Status == JobStatus.Cancelled
+                    ? $"Upload cancelled. {job.SucceededCount} uploaded, {job.SkippedCount} skipped, {job.FailedCount} failed before cancellation."
+                    : $"Upload finished. {job.SucceededCount} uploaded, {job.SkippedCount} skipped, {job.FailedCount} failed."
             });
 
             await dbContext.SaveChangesAsync();
@@ -112,6 +128,7 @@ public sealed class AudioUploadService(
 
     private async Task<IReadOnlyList<UploadCandidate>> LoadUploadCandidatesAsync(
         string? requestedReciterName,
+        bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
         var query =
@@ -128,12 +145,17 @@ public sealed class AudioUploadService(
                 file.SurahNumber,
                 file.SurahName,
                 ReciterDisplayName = reciter.DisplayName,
-                reciter.NormalizedName
+                reciter.NormalizedName,
+                reciter.CollectionKind
             };
 
         if (!string.IsNullOrWhiteSpace(requestedReciterName))
         {
             query = query.Where(row => row.NormalizedName == requestedReciterName);
+        }
+        else if (!includePartialRecitations)
+        {
+            query = query.Where(row => row.CollectionKind == CollectionKind.Complete);
         }
 
         var rows = await query
@@ -177,6 +199,7 @@ public sealed class AudioUploadService(
 
         try
         {
+            using var throttle = await throttles.WaitForUploadSlotAsync(cancellationToken);
             var existingObject = await FindRemoteObjectAsync(candidate.ObjectKey, cancellationToken);
             if (existingObject is not null)
             {
@@ -296,6 +319,24 @@ public sealed class AudioUploadService(
 
         await dbContext.SaveChangesAsync(cancellationToken);
         return UploadResult.Failed(errorMessage);
+    }
+
+    private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc != null || job.Status == JobStatus.Cancelled)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<DateTimeOffset?> GetCancellationRequestedAtUtcAsync(long jobId, CancellationToken cancellationToken)
+    {
+        return await dbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private async Task<R2ObjectInfoResponse?> FindRemoteObjectAsync(

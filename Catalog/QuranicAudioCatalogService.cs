@@ -15,6 +15,7 @@ namespace QuranAudioManager.Catalog;
 public sealed partial class QuranicAudioCatalogService(
     HttpClient httpClient,
     QuranAudioManagerDbContext dbContext,
+    IServiceScopeFactory scopeFactory,
     IOptions<QuranicAudioOptions> options,
     ILogger<QuranicAudioCatalogService> logger)
 {
@@ -69,6 +70,11 @@ public sealed partial class QuranicAudioCatalogService(
                 },
                 async (discoveredReciter, cancellationToken) =>
             {
+                if (await IsCancellationRequestedAsync(job.Id, cancellationToken))
+                {
+                    return;
+                }
+
                 try
                 {
                     await Task.Delay(_options.RequestDelay, cancellationToken);
@@ -96,6 +102,11 @@ public sealed partial class QuranicAudioCatalogService(
 
             foreach (var reciterResult in reciterResults.OrderBy(result => result.Reciter.SourceSiteId))
             {
+                if (await IsCancellationRequestedAsync(job.Id, CancellationToken.None))
+                {
+                    break;
+                }
+
                 if (reciterResult.Catalog is null)
                 {
                     job.FailedCount++;
@@ -113,13 +124,19 @@ public sealed partial class QuranicAudioCatalogService(
                 job.SucceededCount++;
             }
 
-            job.Status = job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
+            var cancellationRequestedAtUtc = await GetCancellationRequestedAtUtcAsync(job.Id, CancellationToken.None);
+            job.CancellationRequestedAtUtc = cancellationRequestedAtUtc;
+            job.Status = cancellationRequestedAtUtc is not null
+                ? JobStatus.Cancelled
+                : job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
             job.CompletedAtUtc = DateTimeOffset.UtcNow;
             dbContext.JobEvents.Add(new JobEvent
             {
                 JobId = job.Id,
-                Severity = job.FailedCount == 0 ? JobEventSeverity.Information : JobEventSeverity.Warning,
-                Message = $"QuranicAudio catalog sync finished. {job.SucceededCount} reciters synced, {job.FailedCount} failed."
+                Severity = job.Status == JobStatus.Completed ? JobEventSeverity.Information : JobEventSeverity.Warning,
+                Message = job.Status == JobStatus.Cancelled
+                    ? $"QuranicAudio catalog sync cancelled. {job.SucceededCount} reciters synced, {job.FailedCount} failed before cancellation."
+                    : $"QuranicAudio catalog sync finished. {job.SucceededCount} reciters synced, {job.FailedCount} failed."
             });
 
             await dbContext.SaveChangesAsync();
@@ -268,6 +285,28 @@ public sealed partial class QuranicAudioCatalogService(
         }
 
         throw new InvalidOperationException($"Failed to fetch '{path}' after retrying.", lastException);
+    }
+
+    private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var scopedDbContext = scope.ServiceProvider.GetRequiredService<QuranAudioManagerDbContext>();
+        return await scopedDbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc != null || job.Status == JobStatus.Cancelled)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<DateTimeOffset?> GetCancellationRequestedAtUtcAsync(long jobId, CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var scopedDbContext = scope.ServiceProvider.GetRequiredService<QuranAudioManagerDbContext>();
+        return await scopedDbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
     }
 
     private DiscoveredReciter? TryCreateDiscoveredReciter(HtmlNode anchor)

@@ -12,6 +12,8 @@ public sealed class AppJob
 
     public string? RequestedReciterName { get; set; }
 
+    public bool IncludePartialRecitations { get; set; }
+
     public int TotalCount { get; set; }
 
     public int SucceededCount { get; set; }
@@ -25,6 +27,8 @@ public sealed class AppJob
     public DateTimeOffset? StartedAtUtc { get; set; }
 
     public DateTimeOffset? CompletedAtUtc { get; set; }
+
+    public DateTimeOffset? CancellationRequestedAtUtc { get; set; }
 
     public string? ErrorMessage { get; set; }
 

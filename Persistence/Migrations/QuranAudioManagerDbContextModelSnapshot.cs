@@ -30,6 +30,9 @@ namespace QuranAudioManager.Persistence.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTimeOffset?>("CancellationRequestedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<DateTimeOffset?>("CompletedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -46,6 +49,9 @@ namespace QuranAudioManager.Persistence.Migrations
                     b.Property<string>("HangfireJobId")
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
+
+                    b.Property<bool>("IncludePartialRecitations")
+                        .HasColumnType("bit");
 
                     b.Property<string>("RequestedReciterName")
                         .HasMaxLength(256)

@@ -7,7 +7,7 @@ SQL Server stores workflow state. Large audio files stay on disk under `data/aud
 - `Reciters`: QuranicAudio reciter collections and normalized names.
 - `RecitationFiles`: discovered source files, local path/status, validation status, remote status, timestamps, and last error.
 - `RemoteObjects`: latest known R2 object metadata and parsed key details.
-- `Jobs`: app-level job summaries linked to Hangfire job IDs.
+- `Jobs`: app-level job summaries linked to Hangfire job IDs, including partial-recitation selection and cancellation requests.
 - `JobEvents`: durable workflow events for API review.
 
 ## Statuses

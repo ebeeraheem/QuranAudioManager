@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.Domain;
+using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
 using QuranAudioManager.Storage;
 
@@ -14,6 +15,7 @@ public sealed class AudioDownloadService(
     IServiceScopeFactory scopeFactory,
     ILocalStoragePaths storagePaths,
     IOptions<QuranicAudioOptions> options,
+    BackgroundOperationThrottles throttles,
     ILogger<AudioDownloadService> logger)
 {
     private readonly QuranicAudioOptions _options = options.Value;
@@ -54,7 +56,10 @@ public sealed class AudioDownloadService(
 
         try
         {
-            var candidates = await LoadDownloadCandidatesAsync(job.RequestedReciterName, CancellationToken.None);
+            var candidates = await LoadDownloadCandidatesAsync(
+                job.RequestedReciterName,
+                job.IncludePartialRecitations,
+                CancellationToken.None);
             job.TotalCount = candidates.Count;
             await dbContext.SaveChangesAsync();
 
@@ -72,6 +77,11 @@ public sealed class AudioDownloadService(
                 },
                 async (candidate, cancellationToken) =>
                 {
+                    if (await IsCancellationRequestedAsync(job.Id, cancellationToken))
+                    {
+                        return;
+                    }
+
                     var result = await ProcessCandidateAsync(job.Id, candidate, cancellationToken);
                     results.Add(result);
                 });
@@ -79,14 +89,20 @@ public sealed class AudioDownloadService(
             job.SucceededCount = results.Count(result => result.Status == LocalFileStatus.Downloaded);
             job.SkippedCount = results.Count(result => result.Status == LocalFileStatus.SkippedExisting);
             job.FailedCount = results.Count(result => result.Status == LocalFileStatus.DownloadFailed);
-            job.Status = job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
+            var cancellationRequestedAtUtc = await GetCancellationRequestedAtUtcAsync(job.Id, CancellationToken.None);
+            job.CancellationRequestedAtUtc = cancellationRequestedAtUtc;
+            job.Status = cancellationRequestedAtUtc is not null
+                ? JobStatus.Cancelled
+                : job.FailedCount == 0 ? JobStatus.Completed : JobStatus.Failed;
             job.CompletedAtUtc = DateTimeOffset.UtcNow;
 
             dbContext.JobEvents.Add(new JobEvent
             {
                 JobId = job.Id,
-                Severity = job.FailedCount == 0 ? JobEventSeverity.Information : JobEventSeverity.Warning,
-                Message = $"Download finished. {job.SucceededCount} downloaded, {job.SkippedCount} skipped, {job.FailedCount} failed."
+                Severity = job.Status == JobStatus.Completed ? JobEventSeverity.Information : JobEventSeverity.Warning,
+                Message = job.Status == JobStatus.Cancelled
+                    ? $"Download cancelled. {job.SucceededCount} downloaded, {job.SkippedCount} skipped, {job.FailedCount} failed before cancellation."
+                    : $"Download finished. {job.SucceededCount} downloaded, {job.SkippedCount} skipped, {job.FailedCount} failed."
             });
 
             await dbContext.SaveChangesAsync();
@@ -119,6 +135,7 @@ public sealed class AudioDownloadService(
 
     private async Task<IReadOnlyList<DownloadCandidate>> LoadDownloadCandidatesAsync(
         string? requestedReciterName,
+        bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
         var parsedRemoteObjects = await dbContext.RemoteObjects
@@ -154,12 +171,17 @@ public sealed class AudioDownloadService(
             {
                 File = file,
                 ReciterDisplayName = reciter.DisplayName,
-                reciter.NormalizedName
+                reciter.NormalizedName,
+                reciter.CollectionKind
             };
 
         if (!string.IsNullOrWhiteSpace(requestedReciterName))
         {
             catalogQuery = catalogQuery.Where(row => row.NormalizedName == requestedReciterName);
+        }
+        else if (!includePartialRecitations)
+        {
+            catalogQuery = catalogQuery.Where(row => row.CollectionKind == CollectionKind.Complete);
         }
 
         var catalogRows = await catalogQuery
@@ -199,6 +221,11 @@ public sealed class AudioDownloadService(
         DownloadCandidate candidate,
         CancellationToken cancellationToken)
     {
+        if (await IsCancellationRequestedAsync(jobId, cancellationToken))
+        {
+            return DownloadResult.Cancelled(candidate.FileId);
+        }
+
         DownloadResult result;
         try
         {
@@ -254,6 +281,7 @@ public sealed class AudioDownloadService(
         {
             try
             {
+                using var throttle = await throttles.WaitForDownloadSlotAsync(cancellationToken);
                 await Task.Delay(_options.RequestDelay, cancellationToken);
                 var fileWrite = await DownloadToFileAsync(candidate.SourceDownloadUrl, targetPath, cancellationToken);
 
@@ -417,6 +445,28 @@ public sealed class AudioDownloadService(
         await scopedDbContext.SaveChangesAsync(cancellationToken);
     }
 
+    private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var scopedDbContext = scope.ServiceProvider.GetRequiredService<QuranAudioManagerDbContext>();
+        return await scopedDbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc != null || job.Status == JobStatus.Cancelled)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    private async Task<DateTimeOffset?> GetCancellationRequestedAtUtcAsync(long jobId, CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var scopedDbContext = scope.ServiceProvider.GetRequiredService<QuranAudioManagerDbContext>();
+        return await scopedDbContext.Jobs
+            .AsNoTracking()
+            .Where(job => job.Id == jobId)
+            .Select(job => job.CancellationRequestedAtUtc)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
     private static string BuildRemoteLookupKey(string normalizedReciterName, int surahNumber)
     {
         return $"{normalizedReciterName}|{surahNumber:D3}";
@@ -460,6 +510,9 @@ public sealed class AudioDownloadService(
 
         public static DownloadResult Failed(long fileId, string? localPath, string errorMessage) =>
             new(fileId, LocalFileStatus.DownloadFailed, localPath, errorMessage);
+
+        public static DownloadResult Cancelled(long fileId) =>
+            new(fileId, LocalFileStatus.Planned, null, null);
     }
 
     private sealed record FileWriteResult(long BytesWritten, bool SkippedExisting);

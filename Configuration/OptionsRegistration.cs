@@ -45,6 +45,7 @@ public static class OptionsRegistration
     private static bool ValidateR2Options(R2Options options)
     {
         return !string.IsNullOrWhiteSpace(options.KeyPrefix) &&
-            !options.KeyPrefix.Contains('\\', StringComparison.Ordinal);
+            !options.KeyPrefix.Contains('\\', StringComparison.Ordinal) &&
+            options.UploadConcurrency > 0;
     }
 }
