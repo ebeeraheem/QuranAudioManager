@@ -31,6 +31,7 @@ These operations run inline:
 
 - Job status reads and cooperative cancellation requests.
 - Catalog and R2 inventory reports.
+- Root `reciters.json` metadata updates from live R2 objects.
 - Validation issue reads.
 - Manual file metadata updates.
 - Review reports.
@@ -41,4 +42,5 @@ These operations run inline:
 - Do not overwrite non-empty local audio files during download.
 - Do not convert, repair, rename, or delete local files during validation.
 - Upload only `ValidMp3` files marked `UploadReady`.
+- Back up the current root `reciters.json` locally before replacing it in R2.
 - Keep secrets out of logs, job events, and API responses.

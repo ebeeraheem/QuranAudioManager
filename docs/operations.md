@@ -38,7 +38,8 @@ Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup
 8. `POST /api/validation/run`
 9. `GET /api/reports/ready-to-upload`
 10. `POST /api/uploads`
-11. `GET /api/reports/summary`
+11. `POST /api/r2/metadata/reciters`
+12. `GET /api/reports/summary`
 
 Use `GET /api/jobs/{jobId}` for any job status. Use `GET /api/jobs`, `GET /api/jobs/running`, and `POST /api/jobs/{jobId}/stop` to list, inspect, and cooperatively stop jobs.
 
@@ -61,3 +62,19 @@ Large report endpoints return reciter-level summaries. Use these drill-down rout
 - `GET /api/reciters/{normalizedName}/reports/uploaded`
 
 Reports are immediate read operations.
+
+## R2 Reciters Metadata
+
+`POST /api/r2/metadata/reciters` updates the bucket-root `reciters.json` inline.
+
+The operation:
+
+- Fetches the current `reciters.json` directly from R2.
+- Saves its original bytes under `data/reciters-json-backups/`.
+- Lists live R2 objects and identifies reciter folders containing every canonical file from `001.mp3` through `114.mp3`.
+- Preserves all existing reciter entries and appends newly complete reciters.
+- Uses the catalog database only to resolve display names for new entries. Missing names fall back to a title-cased folder ID and produce a warning log.
+- Sets `photo_url` to `null` only for new entries.
+- Updates `updated_at` and uploads the file back to R2.
+
+The update aborts before upload when the remote JSON is invalid or the local backup cannot be created. Backups are retained until manually removed.

@@ -22,6 +22,7 @@ public static class R2Registration
         });
 
         services.AddScoped<R2InventoryService>();
+        services.AddScoped<R2RecitersMetadataService>();
 
         return services;
     }

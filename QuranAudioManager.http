@@ -30,6 +30,11 @@ Accept: application/json
 
 ###
 
+POST {{QuranAudioManager_HostAddress}}/api/r2/metadata/reciters
+Accept: application/json
+
+###
+
 GET {{QuranAudioManager_HostAddress}}/api/reports/summary
 Accept: application/json
 

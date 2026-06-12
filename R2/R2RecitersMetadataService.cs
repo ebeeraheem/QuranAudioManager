@@ -1,0 +1,273 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Ebee.Cloudflare.R2;
+using Ebee.Cloudflare.R2.Objects.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using QuranAudioManager.Persistence;
+using QuranAudioManager.Storage;
+using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
+
+namespace QuranAudioManager.R2;
+
+public sealed class R2RecitersMetadataService(
+    IR2Client r2Client,
+    QuranAudioManagerDbContext dbContext,
+    ILocalStoragePaths localStoragePaths,
+    IOptions<ConfigR2Options> options,
+    ILogger<R2RecitersMetadataService> logger)
+{
+    private const string MetadataKey = "quran/reciters.json";
+    private const string JsonContentType = "application/json";
+    private static readonly SemaphoreSlim UpdateLock = new(1, 1);
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true
+    };
+    private readonly ConfigR2Options _options = options.Value;
+
+    public async Task<R2RecitersMetadataUpdateResult> UpdateAsync(CancellationToken cancellationToken)
+    {
+        await UpdateLock.WaitAsync(cancellationToken);
+        try
+        {
+            var originalBytes = await DownloadMetadataAsync(cancellationToken);
+            var document = ParseDocument(originalBytes);
+            var reciters = GetReciters(document);
+            var existingIds = GetExistingIds(reciters);
+            var backupPath = await BackUpOriginalAsync(originalBytes, cancellationToken);
+            var completeReciters = await ListCompleteRecitersAsync(cancellationToken);
+            var newReciters = completeReciters
+                .Where(reciter => !existingIds.Contains(reciter.Id))
+                .OrderBy(reciter => reciter.Id, StringComparer.Ordinal)
+                .ToArray();
+
+            var displayNames = await ResolveDisplayNamesAsync(
+                newReciters.Select(reciter => reciter.Id).ToArray(),
+                cancellationToken);
+
+            foreach (var reciter in newReciters)
+            {
+                var displayName = displayNames.GetValueOrDefault(reciter.Id);
+                if (string.IsNullOrWhiteSpace(displayName))
+                {
+                    displayName = ToTitleCase(reciter.Id);
+                    logger.LogWarning(
+                        "No catalog display name was found for complete R2 reciter {NormalizedName}; using fallback name {FallbackName}.",
+                        reciter.Id,
+                        displayName);
+                }
+
+                reciters.Add(new JsonObject
+                {
+                    ["id"] = reciter.Id,
+                    ["name"] = displayName,
+                    ["photo_url"] = null,
+                    ["total_size_bytes"] = reciter.TotalSizeBytes
+                });
+            }
+
+            var updatedAtUtc = DateTimeOffset.UtcNow;
+            document["updated_at"] = updatedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+            var updatedBytes = JsonSerializer.SerializeToUtf8Bytes(document, JsonOptions);
+
+            await r2Client.PutObjectAsync(new R2PutObjectRequest
+            {
+                BucketName = _options.BucketName,
+                Key = MetadataKey,
+                ContentBytes = updatedBytes,
+                ContentType = JsonContentType
+            }, cancellationToken);
+
+            logger.LogInformation(
+                "Updated R2 reciters metadata. Complete live reciters: {CompleteReciterCount}; Existing entries: {ExistingCount}; Added entries: {AddedCount}; Backup: {BackupPath}.",
+                completeReciters.Count,
+                existingIds.Count,
+                newReciters.Length,
+                backupPath);
+
+            return new R2RecitersMetadataUpdateResult(
+                updatedAtUtc,
+                completeReciters.Count,
+                existingIds.Count,
+                newReciters.Select(reciter => reciter.Id).ToArray(),
+                backupPath);
+        }
+        finally
+        {
+            UpdateLock.Release();
+        }
+    }
+
+    private async Task<byte[]> DownloadMetadataAsync(CancellationToken cancellationToken)
+    {
+        var response = await r2Client.GetObjectAsync(new R2GetObjectRequest
+        {
+            BucketName = _options.BucketName,
+            Key = MetadataKey
+        }, cancellationToken);
+
+        return response.ContentBytes is { Length: > 0 }
+            ? response.ContentBytes
+            : throw new InvalidDataException($"R2 object '{MetadataKey}' is empty.");
+    }
+
+    private static JsonObject ParseDocument(byte[] originalBytes)
+    {
+        try
+        {
+            return JsonNode.Parse(originalBytes) as JsonObject
+                ?? throw new InvalidDataException($"R2 object '{MetadataKey}' must contain a JSON object.");
+        }
+        catch (JsonException exception)
+        {
+            throw new InvalidDataException($"R2 object '{MetadataKey}' contains invalid JSON.", exception);
+        }
+    }
+
+    private static JsonArray GetReciters(JsonObject document)
+    {
+        return document["reciters"] as JsonArray
+            ?? throw new InvalidDataException($"R2 object '{MetadataKey}' must contain a reciters array.");
+    }
+
+    private static HashSet<string> GetExistingIds(JsonArray reciters)
+    {
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var node in reciters)
+        {
+            if (node is not JsonObject reciter ||
+                reciter["id"] is not JsonValue idValue ||
+                !idValue.TryGetValue<string>(out var id) ||
+                string.IsNullOrWhiteSpace(id))
+            {
+                throw new InvalidDataException($"Every entry in '{MetadataKey}' must have a non-empty string id.");
+            }
+
+            ids.Add(id);
+        }
+
+        return ids;
+    }
+
+    private async Task<string> BackUpOriginalAsync(byte[] originalBytes, CancellationToken cancellationToken)
+    {
+        var backupDirectory = Path.Combine(localStoragePaths.GetRuntimePaths().DataRoot, "reciters-json-backups");
+        Directory.CreateDirectory(backupDirectory);
+
+        var timestamp = DateTimeOffset.UtcNow.ToString("yyyyMMddTHHmmssfffffffZ", CultureInfo.InvariantCulture);
+        var backupPath = Path.Combine(backupDirectory, $"reciters-{timestamp}.json");
+        await File.WriteAllBytesAsync(backupPath, originalBytes, cancellationToken);
+        return backupPath;
+    }
+
+    private async Task<IReadOnlyList<CompleteReciter>> ListCompleteRecitersAsync(CancellationToken cancellationToken)
+    {
+        var objects = new List<R2ObjectInfoResponse>();
+        string? continuationToken = null;
+        var prefix = BuildListPrefix(_options.KeyPrefix);
+
+        do
+        {
+            var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
+            {
+                BucketName = _options.BucketName,
+                Prefix = prefix,
+                MaxKeys = 1000,
+                ContinuationToken = continuationToken
+            }, cancellationToken);
+
+            objects.AddRange(response.Objects);
+            continuationToken = response.IsTruncated == true
+                ? response.NextContinuationToken
+                : null;
+        }
+        while (!string.IsNullOrWhiteSpace(continuationToken));
+
+        return objects
+            .Select(remoteObject => TryParseAudioObject(remoteObject, prefix))
+            .OfType<ParsedAudioObject>()
+            .GroupBy(remoteObject => remoteObject.ReciterId, StringComparer.Ordinal)
+            .Where(group => group.Select(remoteObject => remoteObject.SurahNumber).Distinct().Count() == 114)
+            .Select(group => new CompleteReciter(
+                group.First().ReciterId,
+                group.Sum(remoteObject => remoteObject.SizeBytes)))
+            .OrderBy(reciter => reciter.Id, StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    private async Task<Dictionary<string, string>> ResolveDisplayNamesAsync(
+        IReadOnlyCollection<string> normalizedNames,
+        CancellationToken cancellationToken)
+    {
+        if (normalizedNames.Count == 0)
+        {
+            return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var requestedNames = normalizedNames.ToArray();
+        var rows = await dbContext.Reciters
+            .AsNoTracking()
+            .Where(reciter => requestedNames.Contains(reciter.NormalizedName))
+            .Select(reciter => new { reciter.NormalizedName, reciter.DisplayName })
+            .ToListAsync(cancellationToken);
+
+        return rows.ToDictionary(
+            reciter => reciter.NormalizedName,
+            reciter => reciter.DisplayName,
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static ParsedAudioObject? TryParseAudioObject(R2ObjectInfoResponse remoteObject, string prefix)
+    {
+        if (!remoteObject.Key.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var relativeKey = remoteObject.Key[prefix.Length..];
+        var parts = relativeKey.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length != 2 ||
+            parts[0].Length == 0 ||
+            parts[1].Length != 7 ||
+            !parts[1].EndsWith(".mp3", StringComparison.Ordinal) ||
+            !int.TryParse(parts[1].AsSpan(0, 3), NumberStyles.None, CultureInfo.InvariantCulture, out var surahNumber) ||
+            surahNumber is < 1 or > 114 ||
+            parts[1][3] != '.')
+        {
+            return null;
+        }
+
+        return new ParsedAudioObject(parts[0], surahNumber, remoteObject.Size ?? 0);
+    }
+
+    private static string BuildListPrefix(string prefix)
+    {
+        var normalized = prefix.Trim().Trim('/');
+        return string.IsNullOrWhiteSpace(normalized) ? string.Empty : $"{normalized}/";
+    }
+
+    private static string ToTitleCase(string reciterId)
+    {
+        var words = reciterId
+            .Split('-', StringSplitOptions.RemoveEmptyEntries)
+            .Select(word => CultureInfo.InvariantCulture.TextInfo.ToTitleCase(word.ToLowerInvariant()));
+
+        return string.Join(' ', words);
+    }
+
+    private sealed record ParsedAudioObject(string ReciterId, int SurahNumber, long SizeBytes);
+
+    private sealed record CompleteReciter(string Id, long TotalSizeBytes);
+}
+
+public sealed record R2RecitersMetadataUpdateResult(
+    DateTimeOffset UpdatedAtUtc,
+    int CompleteLiveReciterCount,
+    int ExistingReciterCount,
+    IReadOnlyList<string> AddedReciterIds,
+    string BackupPath)
+{
+    public int AddedReciterCount => AddedReciterIds.Count;
+}

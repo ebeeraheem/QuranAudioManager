@@ -76,6 +76,7 @@ try
 
     app.MapJobEndpoints();
     app.MapR2InventoryEndpoints();
+    app.MapR2MetadataEndpoints();
     app.MapCatalogEndpoints();
     app.MapDownloadEndpoints();
     app.MapValidationEndpoints();
