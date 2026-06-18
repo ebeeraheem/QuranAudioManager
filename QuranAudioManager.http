@@ -34,18 +34,3 @@ POST {{QuranAudioManager_HostAddress}}/api/r2/metadata/reciters
 Accept: application/json
 
 ###
-
-GET {{QuranAudioManager_HostAddress}}/api/reports/summary
-Accept: application/json
-
-###
-
-GET {{QuranAudioManager_HostAddress}}/api/reports/issues
-Accept: application/json
-
-###
-
-GET {{QuranAudioManager_HostAddress}}/api/reciters/example-normalized-name/reports/issues
-Accept: application/json
-
-###

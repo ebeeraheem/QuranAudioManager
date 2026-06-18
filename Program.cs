@@ -9,7 +9,6 @@ using QuranAudioManager.Storage;
 using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
 using QuranAudioManager.R2;
-using QuranAudioManager.Reports;
 using Serilog;
 
 Log.Logger = new LoggerConfiguration()
@@ -75,13 +74,10 @@ try
     app.UseHttpsRedirection();
 
     app.MapJobEndpoints();
-    app.MapR2InventoryEndpoints();
     app.MapR2MetadataEndpoints();
     app.MapCatalogEndpoints();
     app.MapDownloadEndpoints();
-    app.MapValidationEndpoints();
     app.MapUploadEndpoints();
-    app.MapReportEndpoints();
 
     app.Run();
 }

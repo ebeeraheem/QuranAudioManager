@@ -6,5 +6,6 @@ public enum JobType
     CatalogSync,
     Download,
     Validation,
-    Upload
+    Upload,
+    R2Metadata
 }

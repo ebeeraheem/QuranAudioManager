@@ -2,15 +2,12 @@
 
 QuranAudioManager syncs QuranicAudio recitations into Cloudflare R2 with a reviewable local workflow:
 
-1. Inventory R2.
-2. Sync the QuranicAudio catalog.
-3. Download files missing from R2.
-4. Validate local MP3 files.
-5. Upload validated files.
-6. Update the bucket-root `reciters.json` from complete live R2 recitations.
-7. Review summary, issue, ready-to-upload, and uploaded-file reports.
+1. Sync the QuranicAudio catalog.
+2. Download catalog files missing from R2.
+3. Upload validated local files.
+4. Update the bucket-root `reciters.json` from complete live R2 recitations.
 
-Long-running write operations use Hangfire. Read-only reports, status reads, health checks, and manual metadata updates are immediate API operations.
+Long-running write operations use Hangfire. Job status reads and cancellation requests are immediate API operations.
 
 ## Documents
 

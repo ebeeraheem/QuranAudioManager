@@ -15,13 +15,12 @@ EF Core is used directly. Do not add repository or unit-of-work wrappers. The ap
 
 These operations stay as Hangfire jobs:
 
-- `POST /api/r2/inventory`
 - `POST /api/catalog/sync`
 - `POST /api/downloads`
 - `POST /api/reciters/{normalizedName}/downloads`
-- `POST /api/validation/run`
 - `POST /api/uploads`
 - `POST /api/reciters/{normalizedName}/uploads`
+- `POST /api/r2/metadata/reciters`
 
 Download concurrency is enforced across all running download jobs through `QuranicAudio:DownloadConcurrency`. Upload concurrency is enforced across all running upload jobs through `R2:UploadConcurrency`.
 
@@ -30,17 +29,12 @@ Download concurrency is enforced across all running download jobs through `Quran
 These operations run inline:
 
 - Job status reads and cooperative cancellation requests.
-- Catalog and R2 inventory reports.
-- Root `reciters.json` metadata updates from live R2 objects.
-- Validation issue reads.
-- Manual file metadata updates.
-- Review reports.
+- Catalog reads.
 
 ## Safety Rules
 
 - Do not delete or move R2 objects.
 - Do not overwrite non-empty local audio files during download.
-- Do not convert, repair, rename, or delete local files during validation.
 - Upload only `ValidMp3` files marked `UploadReady`.
 - Back up the current root `reciters.json` locally before replacing it in R2.
 - Keep secrets out of logs, job events, and API responses.

@@ -5,6 +5,7 @@ using Ebee.Cloudflare.R2;
 using Ebee.Cloudflare.R2.Objects.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.Domain;
 using QuranAudioManager.Persistence;
 using QuranAudioManager.Storage;
 using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
@@ -26,6 +27,68 @@ public sealed class R2RecitersMetadataService(
         WriteIndented = true
     };
     private readonly ConfigR2Options _options = options.Value;
+
+    public async Task RunUpdateAsync(long jobId)
+    {
+        var job = await dbContext.Jobs.FirstOrDefaultAsync(job => job.Id == jobId);
+        if (job is null)
+        {
+            logger.LogError("R2 reciters metadata update job {JobId} was not found.", jobId);
+            return;
+        }
+
+        if (job.Status != JobStatus.Queued)
+        {
+            logger.LogWarning(
+                "R2 reciters metadata update job {JobId} is in status {JobStatus} and cannot be started.",
+                jobId,
+                job.Status);
+            return;
+        }
+
+        job.Status = JobStatus.Running;
+        job.StartedAtUtc = DateTimeOffset.UtcNow;
+        job.TotalCount = 1;
+        dbContext.JobEvents.Add(new JobEvent
+        {
+            JobId = job.Id,
+            Message = "R2 reciters metadata update started."
+        });
+        await dbContext.SaveChangesAsync();
+
+        try
+        {
+            var result = await UpdateAsync(CancellationToken.None);
+
+            job.SucceededCount = 1;
+            job.Status = JobStatus.Completed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Message = $"R2 reciters metadata update completed. Complete live reciters: {result.CompleteLiveReciterCount}; existing entries: {result.ExistingReciterCount}; added entries: {result.AddedReciterCount}; backup: {result.BackupPath}."
+            });
+
+            await dbContext.SaveChangesAsync();
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "R2 reciters metadata update job {JobId} failed.", jobId);
+
+            job.FailedCount = 1;
+            job.Status = JobStatus.Failed;
+            job.CompletedAtUtc = DateTimeOffset.UtcNow;
+            job.ErrorMessage = exception.Message;
+            dbContext.JobEvents.Add(new JobEvent
+            {
+                JobId = job.Id,
+                Severity = JobEventSeverity.Error,
+                Message = $"R2 reciters metadata update failed: {exception.Message}"
+            });
+
+            await dbContext.SaveChangesAsync();
+        }
+    }
 
     public async Task<R2RecitersMetadataUpdateResult> UpdateAsync(CancellationToken cancellationToken)
     {
