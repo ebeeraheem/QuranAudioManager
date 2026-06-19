@@ -3,7 +3,9 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Ebee.Cloudflare.R2;
 using Ebee.Cloudflare.R2.Objects.Models;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.Persistence;
 using QuranAudioManager.Storage;
 using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
 
@@ -11,6 +13,7 @@ namespace QuranAudioManager.R2;
 
 public sealed class R2ReciterPhotoService(
     IR2Client r2Client,
+    QuranAudioManagerDbContext dbContext,
     ILocalStoragePaths localStoragePaths,
     IOptions<ConfigR2Options> options,
     ILogger<R2ReciterPhotoService> logger)
@@ -41,13 +44,21 @@ public sealed class R2ReciterPhotoService(
         var originalBytes = await DownloadMetadataAsync(cancellationToken);
         var document = ParseMetadata(originalBytes);
         var reciter = FindReciter(document, normalizedName);
+        var createdMetadataEntry = false;
         if (reciter is null)
         {
-            return null;
+            var createdReciter = await TryCreateMissingMetadataEntryAsync(document, normalizedName, cancellationToken);
+            if (createdReciter is null)
+            {
+                return null;
+            }
+
+            reciter = createdReciter;
+            createdMetadataEntry = true;
         }
 
         var backupPath = await BackUpOriginalAsync(originalBytes, cancellationToken);
-        var photoKey = $"{R2ObjectKeyBuilder.NormalizePrefix(_options.PhotosPrefix)}/{normalizedName}.{imageInfo.Extension}";
+        var photoKey = BuildPhotoKey(_options.PhotosPrefix, normalizedName, imageInfo.Extension);
         var photoUrl = $"{_options.PublicBaseUrl.TrimEnd('/')}/{photoKey}";
 
         await r2Client.PutObjectAsync(new R2PutObjectRequest
@@ -81,9 +92,10 @@ public sealed class R2ReciterPhotoService(
         }
 
         logger.LogInformation(
-            "Updated R2 photo for reciter {NormalizedName}. Key: {PhotoKey}; stale photos deleted: {DeletedCount}.",
+            "Updated R2 photo for reciter {NormalizedName}. Key: {PhotoKey}; metadata entry created: {CreatedMetadataEntry}; stale photos deleted: {DeletedCount}.",
             normalizedName,
             photoKey,
+            createdMetadataEntry,
             stalePhotoKeys.Count(key => !key.Equals(photoKey, StringComparison.OrdinalIgnoreCase)));
 
         return new R2ReciterPhotoUpdateResult(
@@ -92,8 +104,88 @@ public sealed class R2ReciterPhotoService(
             photoUrl,
             imageInfo.ContentType,
             bytes.Length,
+            createdMetadataEntry,
             backupPath,
             stalePhotoKeys.Where(key => !key.Equals(photoKey, StringComparison.OrdinalIgnoreCase)).ToList());
+    }
+
+    private async Task<JsonObject?> TryCreateMissingMetadataEntryAsync(
+        JsonObject document,
+        string normalizedName,
+        CancellationToken cancellationToken)
+    {
+        var localReciter = await dbContext.Reciters
+            .AsNoTracking()
+            .Where(reciter => reciter.NormalizedName == normalizedName)
+            .Select(reciter => new { reciter.NormalizedName, reciter.DisplayName })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (localReciter is null)
+        {
+            return null;
+        }
+
+        var audioSummary = await GetLiveAudioSummaryAsync(normalizedName, cancellationToken);
+        if (!audioSummary.IsComplete)
+        {
+            throw new InvalidOperationException(
+                $"Reciter '{normalizedName}' is not in reciters.json yet and live R2 audio is incomplete ({audioSummary.SurahCount}/114 canonical files found). Upload all audio files first, then upload the photo.");
+        }
+
+        var reciters = GetReciters(document);
+        var reciter = new JsonObject
+        {
+            ["id"] = localReciter.NormalizedName,
+            ["name"] = localReciter.DisplayName,
+            ["photo_url"] = null,
+            ["total_size_bytes"] = audioSummary.TotalSizeBytes
+        };
+        reciters.Add(reciter);
+
+        logger.LogInformation(
+            "Created missing reciters.json entry for manually added reciter {NormalizedName} during photo upload.",
+            normalizedName);
+
+        return reciter;
+    }
+
+    private async Task<LiveAudioSummary> GetLiveAudioSummaryAsync(
+        string normalizedName,
+        CancellationToken cancellationToken)
+    {
+        var prefix = R2ObjectKeyBuilder.BuildReciterAudioPrefix(_options.AudioPrefix, normalizedName);
+        var surahNumbers = new HashSet<int>();
+        var totalSizeBytes = 0L;
+        string? continuationToken = null;
+
+        do
+        {
+            var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
+            {
+                BucketName = _options.BucketName,
+                Prefix = prefix,
+                MaxKeys = 1000,
+                ContinuationToken = continuationToken
+            }, cancellationToken);
+
+            foreach (var remoteObject in response.Objects)
+            {
+                if (TryParseCanonicalSurahNumber(remoteObject.Key, prefix, out var surahNumber))
+                {
+                    surahNumbers.Add(surahNumber);
+                    totalSizeBytes += remoteObject.Size ?? 0;
+                }
+            }
+
+            continuationToken = response.IsTruncated == true
+                ? response.NextContinuationToken
+                : null;
+        }
+        while (!string.IsNullOrWhiteSpace(continuationToken));
+
+        return new LiveAudioSummary(
+            surahNumbers.Count,
+            totalSizeBytes,
+            Enumerable.Range(1, 114).All(surahNumbers.Contains));
     }
 
     private async Task<List<string>> ListExistingPhotoKeysAsync(
@@ -155,12 +247,7 @@ public sealed class R2ReciterPhotoService(
 
     private static JsonObject? FindReciter(JsonObject document, string normalizedName)
     {
-        if (document["reciters"] is not JsonArray reciters)
-        {
-            throw new InvalidDataException("R2 reciters metadata must contain a reciters array.");
-        }
-
-        foreach (var node in reciters)
+        foreach (var node in GetReciters(document))
         {
             if (node is JsonObject reciter &&
                 reciter["id"] is JsonValue idValue &&
@@ -172,6 +259,36 @@ public sealed class R2ReciterPhotoService(
         }
 
         return null;
+    }
+
+    private static JsonArray GetReciters(JsonObject document)
+    {
+        return document["reciters"] as JsonArray
+            ?? throw new InvalidDataException("R2 reciters metadata must contain a reciters array.");
+    }
+
+    private static string BuildPhotoKey(string photosPrefix, string normalizedName, string extension)
+    {
+        var normalizedPhotosPrefix = R2ObjectKeyBuilder.NormalizePrefix(photosPrefix);
+        return string.IsNullOrWhiteSpace(normalizedPhotosPrefix)
+            ? $"{normalizedName}.{extension}"
+            : $"{normalizedPhotosPrefix}/{normalizedName}.{extension}";
+    }
+
+    private static bool TryParseCanonicalSurahNumber(string key, string prefix, out int surahNumber)
+    {
+        surahNumber = 0;
+        if (!key.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var relativeKey = key[prefix.Length..];
+        return relativeKey.Length == 7 &&
+            relativeKey.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase) &&
+            int.TryParse(relativeKey.AsSpan(0, 3), NumberStyles.None, CultureInfo.InvariantCulture, out surahNumber) &&
+            surahNumber is >= 1 and <= 114 &&
+            relativeKey[3] == '.';
     }
 
     private static ImageInfo? TryIdentifyImage(byte[] bytes)
@@ -227,6 +344,8 @@ public sealed class R2ReciterPhotoService(
     }
 
     private sealed record ImageInfo(string Extension, string ContentType);
+
+    private sealed record LiveAudioSummary(int SurahCount, long TotalSizeBytes, bool IsComplete);
 }
 
 public sealed record R2ReciterPhotoUpdateResult(
@@ -235,5 +354,6 @@ public sealed record R2ReciterPhotoUpdateResult(
     string PhotoUrl,
     string ContentType,
     int SizeBytes,
+    bool CreatedMetadataEntry,
     string BackupPath,
     IReadOnlyList<string> DeletedPhotoKeys);

@@ -48,7 +48,7 @@ By default, `POST /api/downloads` and `POST /api/uploads` only process complete 
 - `GET /api/r2/structure/latest` returns the latest stored compact reciter-level result from a completed live scan.
 - `DELETE /api/r2/reciters/{normalizedName}?dryRun=true` previews live audio, photos, and metadata changes for a reciter delete.
 - `DELETE /api/r2/reciters/{normalizedName}` queues deletion of a reciter's R2 audio, photos, and metadata entry.
-- `POST /api/r2/reciters/{normalizedName}/photo` uploads a reciter photo and updates `reciters.json`.
+- `POST /api/r2/reciters/{normalizedName}/photo` uploads a reciter photo and updates `reciters.json`. If a manually added reciter is missing from metadata, the endpoint creates the metadata entry only after it verifies the live R2 audio folder has all 114 canonical files.
 - `POST /api/r2/reciters/{normalizedName}/local-audio/import` dry-runs local manual audio import from `data/audio/{normalizedName}`.
 - `POST /api/r2/reciters/{normalizedName}/local-audio/import?dryRun=false` imports local manual audio from `data/audio/{normalizedName}` after safe mapping.
 - The local audio import request body only accepts `displayName`; the source directory is always resolved from the normalized route name.

@@ -200,6 +200,13 @@ public static class R2ReciterEndpoints
                     ["file"] = [exception.Message]
                 });
             }
+            catch (InvalidOperationException exception)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["reciter"] = [exception.Message]
+                });
+            }
         })
         .DisableAntiforgery()
         .WithName("UploadR2ReciterPhoto")
