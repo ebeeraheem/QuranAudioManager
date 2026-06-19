@@ -64,10 +64,7 @@ public sealed partial class LocalAudioImportService(
             errors.Add($"Display name normalizes to '{normalizedDisplayName}', not '{requestedName}'.");
         }
 
-        if (!TryResolveSourceDirectory(request.SourceDirectory, requestedName, out var sourceDirectory, out var sourceDirectoryError))
-        {
-            errors.Add(sourceDirectoryError);
-        }
+        var sourceDirectory = GetSourceDirectory(requestedName);
 
         if (errors.Count > 0)
         {
@@ -286,36 +283,10 @@ public sealed partial class LocalAudioImportService(
         return files.Select(file => file with { SourcePath = file.TargetPath }).ToList();
     }
 
-    private bool TryResolveSourceDirectory(
-        string? rawSourceDirectory,
-        string normalizedName,
-        out string sourceDirectory,
-        out string error)
+    private string GetSourceDirectory(string normalizedName)
     {
         var audioRoot = Path.GetFullPath(storagePaths.GetRuntimePaths().AudioRoot);
-        sourceDirectory = string.IsNullOrWhiteSpace(rawSourceDirectory)
-            ? Path.Combine(audioRoot, normalizedName)
-            : Path.IsPathRooted(rawSourceDirectory)
-                ? rawSourceDirectory
-                : Path.Combine(audioRoot, rawSourceDirectory);
-        sourceDirectory = Path.GetFullPath(sourceDirectory);
-        error = string.Empty;
-
-        if (!IsPathUnderRoot(sourceDirectory, audioRoot))
-        {
-            error = "Source directory must resolve under the configured audio root.";
-            return false;
-        }
-
-        return true;
-    }
-
-    private static bool IsPathUnderRoot(string path, string root)
-    {
-        var normalizedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return path.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-            path.StartsWith(normalizedRoot + Path.AltDirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return Path.GetFullPath(Path.Combine(audioRoot, normalizedName));
     }
 
     private static FileMapping BuildFileMapping(string path)
@@ -398,7 +369,7 @@ public sealed partial class LocalAudioImportService(
     private sealed record CanonicalFile(string SourcePath, string TargetPath, int SurahNumber);
 }
 
-public sealed record LocalAudioImportRequest(string? DisplayName, string? SourceDirectory);
+public sealed record LocalAudioImportRequest(string? DisplayName);
 
 public sealed record LocalAudioImportPlan(
     string NormalizedName,
