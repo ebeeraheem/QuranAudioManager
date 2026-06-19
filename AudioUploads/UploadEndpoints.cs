@@ -74,57 +74,6 @@ public static class UploadEndpoints
         .WithName("StartReciterUploads")
         .WithSummary("Queues uploads for one reciter's validated local MP3 files missing from R2.");
 
-        endpoints.MapPost("/api/reciters/{normalizedName}/local-audio/import", async (
-            string normalizedName,
-            bool? dryRun,
-            LocalAudioImportRequest request,
-            LocalAudioImportService importService,
-            CancellationToken cancellationToken) =>
-        {
-            var requestedReciterName = normalizedName.Trim();
-            if (string.IsNullOrWhiteSpace(requestedReciterName))
-            {
-                return Results.ValidationProblem(new Dictionary<string, string[]>
-                {
-                    ["normalizedName"] = ["A normalized reciter name is required."]
-                });
-            }
-
-            if (dryRun != false)
-            {
-                var plan = await importService.BuildPlanAsync(
-                    requestedReciterName,
-                    request,
-                    cancellationToken);
-                return Results.Ok(new
-                {
-                    DryRun = true,
-                    plan.NormalizedName,
-                    plan.DisplayName,
-                    plan.NormalizedDisplayName,
-                    plan.SourceDirectory,
-                    plan.Mp3FileCount,
-                    plan.CanImport,
-                    plan.Errors,
-                    plan.Files
-                });
-            }
-
-            var result = await importService.ImportAsync(
-                requestedReciterName,
-                request,
-                cancellationToken);
-            return result.Imported
-                ? Results.Ok(result)
-                : Results.ValidationProblem(new Dictionary<string, string[]>
-                {
-                    ["import"] = result.Plan.Errors.ToArray()
-                });
-        })
-        .WithTags("Uploads")
-        .WithName("ImportReciterLocalAudio")
-        .WithSummary("Dry-runs or imports local MP3 files for one manually sourced reciter.");
-
         return endpoints;
     }
 

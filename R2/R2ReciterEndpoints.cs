@@ -1,5 +1,6 @@
 using Hangfire;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.AudioUploads;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.Domain;
 using QuranAudioManager.Persistence;
@@ -96,6 +97,56 @@ public static class R2ReciterEndpoints
         })
         .WithName("DeleteR2Reciter")
         .WithSummary("Dry-runs or queues deletion of one reciter's live R2 audio, photos, and metadata entry.");
+
+        group.MapPost("/{normalizedName}/local-audio/import", async (
+            string normalizedName,
+            bool? dryRun,
+            LocalAudioImportRequest request,
+            LocalAudioImportService importService,
+            CancellationToken cancellationToken) =>
+        {
+            var requestedReciterName = normalizedName.Trim();
+            if (string.IsNullOrWhiteSpace(requestedReciterName))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["normalizedName"] = ["A normalized reciter name is required."]
+                });
+            }
+
+            if (dryRun != false)
+            {
+                var plan = await importService.BuildPlanAsync(
+                    requestedReciterName,
+                    request,
+                    cancellationToken);
+                return Results.Ok(new
+                {
+                    DryRun = true,
+                    plan.NormalizedName,
+                    plan.DisplayName,
+                    plan.NormalizedDisplayName,
+                    plan.SourceDirectory,
+                    plan.Mp3FileCount,
+                    plan.CanImport,
+                    plan.Errors,
+                    plan.Files
+                });
+            }
+
+            var result = await importService.ImportAsync(
+                requestedReciterName,
+                request,
+                cancellationToken);
+            return result.Imported
+                ? Results.Ok(result)
+                : Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["import"] = result.Plan.Errors.ToArray()
+                });
+        })
+        .WithName("ImportR2ReciterLocalAudio")
+        .WithSummary("Dry-runs or imports local MP3 files for one manually sourced reciter.");
 
         group.MapPost("/{normalizedName}/photo", async (
             string normalizedName,
