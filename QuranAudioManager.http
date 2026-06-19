@@ -34,3 +34,28 @@ POST {{QuranAudioManager_HostAddress}}/api/r2/metadata/reciters
 Accept: application/json
 
 ###
+
+GET {{QuranAudioManager_HostAddress}}/api/catalog/summary
+Accept: application/json
+
+###
+
+POST {{QuranAudioManager_HostAddress}}/api/r2/structure/scan
+Accept: application/json
+
+###
+
+GET {{QuranAudioManager_HostAddress}}/api/r2/structure/latest
+Accept: application/json
+
+###
+
+POST {{QuranAudioManager_HostAddress}}/api/r2/maintenance/move-from-legacy-prefix
+Accept: application/json
+
+###
+
+DELETE {{QuranAudioManager_HostAddress}}/api/r2/reciters/example-normalized-name?dryRun=true
+Accept: application/json
+
+###

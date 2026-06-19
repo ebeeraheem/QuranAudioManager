@@ -19,7 +19,6 @@ public sealed class R2RecitersMetadataService(
     IOptions<ConfigR2Options> options,
     ILogger<R2RecitersMetadataService> logger)
 {
-    private const string MetadataKey = "quran/reciters.json";
     private const string JsonContentType = "application/json";
     private static readonly SemaphoreSlim UpdateLock = new(1, 1);
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -96,10 +95,11 @@ public sealed class R2RecitersMetadataService(
         try
         {
             var originalBytes = await DownloadMetadataAsync(cancellationToken);
-            var document = ParseDocument(originalBytes);
-            var reciters = GetReciters(document);
-            var existingIds = GetExistingIds(reciters);
+            var document = ParseDocument(originalBytes, _options.RecitersMetadataKey);
+            var reciters = GetReciters(document, _options.RecitersMetadataKey);
+            var existingIds = GetExistingIds(reciters, _options.RecitersMetadataKey);
             var backupPath = await BackUpOriginalAsync(originalBytes, cancellationToken);
+            NormalizeLegacyPhotoUrls(reciters, _options.LegacyContentPrefix, _options.PhotosPrefix);
             var completeReciters = await ListCompleteRecitersAsync(cancellationToken);
             var newReciters = completeReciters
                 .Where(reciter => !existingIds.Contains(reciter.Id))
@@ -138,7 +138,7 @@ public sealed class R2RecitersMetadataService(
             await r2Client.PutObjectAsync(new R2PutObjectRequest
             {
                 BucketName = _options.BucketName,
-                Key = MetadataKey,
+                Key = _options.RecitersMetadataKey,
                 ContentBytes = updatedBytes,
                 ContentType = JsonContentType
             }, cancellationToken);
@@ -167,35 +167,35 @@ public sealed class R2RecitersMetadataService(
     {
         var response = await r2Client.GetObjectAsync(new R2GetObjectRequest
         {
-            BucketName = _options.BucketName,
-            Key = MetadataKey
-        }, cancellationToken);
+                BucketName = _options.BucketName,
+                Key = _options.RecitersMetadataKey
+            }, cancellationToken);
 
         return response.ContentBytes is { Length: > 0 }
             ? response.ContentBytes
-            : throw new InvalidDataException($"R2 object '{MetadataKey}' is empty.");
+            : throw new InvalidDataException($"R2 object '{_options.RecitersMetadataKey}' is empty.");
     }
 
-    private static JsonObject ParseDocument(byte[] originalBytes)
+    private static JsonObject ParseDocument(byte[] originalBytes, string metadataKey)
     {
         try
         {
             return JsonNode.Parse(originalBytes) as JsonObject
-                ?? throw new InvalidDataException($"R2 object '{MetadataKey}' must contain a JSON object.");
+                ?? throw new InvalidDataException($"R2 object '{metadataKey}' must contain a JSON object.");
         }
         catch (JsonException exception)
         {
-            throw new InvalidDataException($"R2 object '{MetadataKey}' contains invalid JSON.", exception);
+            throw new InvalidDataException($"R2 object '{metadataKey}' contains invalid JSON.", exception);
         }
     }
 
-    private static JsonArray GetReciters(JsonObject document)
+    private static JsonArray GetReciters(JsonObject document, string metadataKey)
     {
         return document["reciters"] as JsonArray
-            ?? throw new InvalidDataException($"R2 object '{MetadataKey}' must contain a reciters array.");
+            ?? throw new InvalidDataException($"R2 object '{metadataKey}' must contain a reciters array.");
     }
 
-    private static HashSet<string> GetExistingIds(JsonArray reciters)
+    private static HashSet<string> GetExistingIds(JsonArray reciters, string metadataKey)
     {
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in reciters)
@@ -205,13 +205,38 @@ public sealed class R2RecitersMetadataService(
                 !idValue.TryGetValue<string>(out var id) ||
                 string.IsNullOrWhiteSpace(id))
             {
-                throw new InvalidDataException($"Every entry in '{MetadataKey}' must have a non-empty string id.");
+                throw new InvalidDataException($"Every entry in '{metadataKey}' must have a non-empty string id.");
             }
 
             ids.Add(id);
         }
 
         return ids;
+    }
+
+    private static void NormalizeLegacyPhotoUrls(
+        JsonArray reciters,
+        string legacyContentPrefix,
+        string photosPrefix)
+    {
+        var legacySegment = $"/{R2ObjectKeyBuilder.NormalizePrefix(legacyContentPrefix)}/_photos/";
+        var photosSegment = $"/{R2ObjectKeyBuilder.NormalizePrefix(photosPrefix)}/";
+
+        foreach (var node in reciters)
+        {
+            if (node is not JsonObject reciter ||
+                reciter["photo_url"] is not JsonValue photoUrlValue ||
+                !photoUrlValue.TryGetValue<string>(out var photoUrl) ||
+                string.IsNullOrWhiteSpace(photoUrl))
+            {
+                continue;
+            }
+
+            if (photoUrl.Contains(legacySegment, StringComparison.OrdinalIgnoreCase))
+            {
+                reciter["photo_url"] = photoUrl.Replace(legacySegment, photosSegment, StringComparison.OrdinalIgnoreCase);
+            }
+        }
     }
 
     private async Task<string> BackUpOriginalAsync(byte[] originalBytes, CancellationToken cancellationToken)
@@ -229,7 +254,7 @@ public sealed class R2RecitersMetadataService(
     {
         var objects = new List<R2ObjectInfoResponse>();
         string? continuationToken = null;
-        var prefix = BuildListPrefix(_options.KeyPrefix);
+        var prefix = R2ObjectKeyBuilder.BuildListPrefix(_options.AudioPrefix);
 
         do
         {
@@ -303,12 +328,6 @@ public sealed class R2RecitersMetadataService(
         }
 
         return new ParsedAudioObject(parts[0], surahNumber, remoteObject.Size ?? 0);
-    }
-
-    private static string BuildListPrefix(string prefix)
-    {
-        var normalized = prefix.Trim().Trim('/');
-        return string.IsNullOrWhiteSpace(normalized) ? string.Empty : $"{normalized}/";
     }
 
     private static string ToTitleCase(string reciterId)

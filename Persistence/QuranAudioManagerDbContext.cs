@@ -15,6 +15,8 @@ public sealed class QuranAudioManagerDbContext(DbContextOptions<QuranAudioManage
 
     public DbSet<JobEvent> JobEvents => Set<JobEvent>();
 
+    public DbSet<R2StructureScan> R2StructureScans => Set<R2StructureScan>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Reciter>(entity =>
@@ -87,6 +89,20 @@ public sealed class QuranAudioManagerDbContext(DbContextOptions<QuranAudioManage
                 .WithMany(job => job.Events)
                 .HasForeignKey(jobEvent => jobEvent.JobId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<R2StructureScan>(entity =>
+        {
+            entity.HasIndex(scan => scan.ScannedAtUtc);
+            entity.HasIndex(scan => scan.JobId);
+
+            entity.Property(scan => scan.BucketName).HasMaxLength(256);
+            entity.Property(scan => scan.ResultJson).HasColumnType("nvarchar(max)");
+
+            entity.HasOne(scan => scan.Job)
+                .WithMany()
+                .HasForeignKey(scan => scan.JobId)
+                .OnDelete(DeleteBehavior.SetNull);
         });
     }
 }

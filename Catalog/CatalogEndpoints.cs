@@ -58,6 +58,61 @@ public static class CatalogEndpoints
         .WithSummary("Queues a QuranicAudio catalog sync job.")
         .WithDescription("Discovers QuranicAudio reciters and direct download links, then stores the catalog in SQL Server.");
 
+        group.MapGet("/summary", async (
+            QuranAudioManagerDbContext dbContext,
+            ILogger<CatalogEndpointLogCategory> logger,
+            CancellationToken cancellationToken) =>
+        {
+            var reciterCounts = await dbContext.Reciters
+                .AsNoTracking()
+                .GroupBy(reciter => reciter.CollectionKind)
+                .Select(grouping => new
+                {
+                    CollectionKind = grouping.Key,
+                    Count = grouping.Count()
+                })
+                .ToListAsync(cancellationToken);
+
+            var lastSyncAttemptAtUtc = await dbContext.Jobs
+                .AsNoTracking()
+                .Where(job => job.Type == JobType.CatalogSync)
+                .OrderByDescending(job => job.CreatedAtUtc)
+                .Select(job => (DateTimeOffset?)job.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var lastSuccessfulSyncAtUtc = await dbContext.Jobs
+                .AsNoTracking()
+                .Where(job => job.Type == JobType.CatalogSync && job.Status == JobStatus.Completed)
+                .OrderByDescending(job => job.CompletedAtUtc ?? job.CreatedAtUtc)
+                .Select(job => job.CompletedAtUtc ?? job.CreatedAtUtc)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var completeReciters = reciterCounts
+                .Where(row => row.CollectionKind == CollectionKind.Complete)
+                .Sum(row => row.Count);
+            var partialReciters = reciterCounts
+                .Where(row => row.CollectionKind != CollectionKind.Complete)
+                .Sum(row => row.Count);
+            var totalReciters = reciterCounts.Sum(row => row.Count);
+
+            logger.LogInformation(
+                "Returned catalog summary. Total: {TotalReciters}; Complete: {CompleteReciters}; Partial: {PartialReciters}.",
+                totalReciters,
+                completeReciters,
+                partialReciters);
+
+            return Results.Ok(new
+            {
+                TotalReciters = totalReciters,
+                CompleteReciters = completeReciters,
+                PartialReciters = partialReciters,
+                LastSyncAttemptAtUtc = lastSyncAttemptAtUtc,
+                LastSuccessfulSyncAtUtc = lastSuccessfulSyncAtUtc
+            });
+        })
+        .WithName("GetCatalogSummary")
+        .WithSummary("Returns catalog reciter counts and catalog sync timestamps.");
+
         group.MapGet("/reciters", async (
             QuranAudioManagerDbContext dbContext,
             ILogger<CatalogEndpointLogCategory> logger,

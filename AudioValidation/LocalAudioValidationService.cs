@@ -74,14 +74,6 @@ public sealed class LocalAudioValidationService(
                 if (result.Status == ValidationStatus.ValidMp3)
                 {
                     file.LocalStatus = LocalFileStatus.Downloaded;
-                    if (file.RemoteStatus is RemoteStatus.MissingFromR2 or RemoteStatus.UploadReady)
-                    {
-                        file.RemoteStatus = RemoteStatus.UploadReady;
-                    }
-                }
-                else if (file.RemoteStatus == RemoteStatus.UploadReady)
-                {
-                    file.RemoteStatus = RemoteStatus.MissingFromR2;
                 }
 
                 if (result.Status != ValidationStatus.ValidMp3)
@@ -150,7 +142,6 @@ public sealed class LocalAudioValidationService(
             join reciter in dbContext.Reciters.AsNoTracking()
                 on file.ReciterId equals reciter.Id
             where file.RemoteStatus == RemoteStatus.MissingFromR2 ||
-                file.RemoteStatus == RemoteStatus.UploadReady ||
                 file.LocalStatus == LocalFileStatus.Downloaded ||
                 file.LocalStatus == LocalFileStatus.SkippedExisting ||
                 file.LocalPath != null
@@ -211,78 +202,11 @@ public sealed class LocalAudioValidationService(
         ValidationCandidate candidate,
         CancellationToken cancellationToken)
     {
-        var localPath = Path.GetFullPath(candidate.LocalPath);
-        var extension = Path.GetExtension(localPath);
-
-        if (!extension.Equals(".mp3", StringComparison.OrdinalIgnoreCase))
-        {
-            return ValidationResult.Issue(
-                localPath,
-                ValidationStatus.NonMp3Extension,
-                $"Expected an .mp3 file but found '{extension}'.");
-        }
-
-        var fileInfo = new FileInfo(localPath);
-        if (!fileInfo.Exists)
-        {
-            return ValidationResult.Issue(
-                localPath,
-                ValidationStatus.MissingLocalFile,
-                "Local file was not found.");
-        }
-
-        if (fileInfo.Length == 0)
-        {
-            return ValidationResult.Issue(
-                localPath,
-                ValidationStatus.EmptyFile,
-                "Local file is empty.");
-        }
-
-        try
-        {
-            await using var stream = new FileStream(
-                localPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.Read,
-                bufferSize: 16,
-                useAsync: true);
-
-            var header = new byte[Math.Min(16, fileInfo.Length)];
-            var bytesRead = await stream.ReadAsync(header.AsMemory(0, header.Length), cancellationToken);
-            if (!HasMp3Header(header.AsSpan(0, bytesRead)))
-            {
-                return ValidationResult.Issue(
-                    localPath,
-                    ValidationStatus.InvalidMp3Header,
-                    "Local file does not start with an ID3 tag or MP3 frame header.");
-            }
-        }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-        {
-            return ValidationResult.Issue(
-                localPath,
-                ValidationStatus.UnreadableFile,
-                exception.Message);
-        }
-
-        return ValidationResult.Valid(localPath);
-    }
-
-    private static bool HasMp3Header(ReadOnlySpan<byte> header)
-    {
-        if (header.Length >= 3 &&
-            header[0] == (byte)'I' &&
-            header[1] == (byte)'D' &&
-            header[2] == (byte)'3')
-        {
-            return true;
-        }
-
-        return header.Length >= 2 &&
-            header[0] == 0xFF &&
-            (header[1] & 0xE0) == 0xE0;
+        var result = await Mp3FileValidator.ValidateAsync(candidate.LocalPath, cancellationToken);
+        return new ValidationResult(
+            result.LocalPath,
+            result.Status,
+            result.ErrorMessage);
     }
 
     private sealed record ValidationCandidate(

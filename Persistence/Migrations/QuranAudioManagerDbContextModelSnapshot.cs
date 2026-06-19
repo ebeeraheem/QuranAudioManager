@@ -127,6 +127,56 @@ namespace QuranAudioManager.Persistence.Migrations
                     b.ToTable("JobEvents");
                 });
 
+            modelBuilder.Entity("QuranAudioManager.Domain.R2StructureScan", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AudioObjectCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BucketName")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<long?>("JobId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("LegacyObjectCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("MetadataObjectCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("OtherObjectCount")
+                        .HasColumnType("int");
+
+                    b.Property<int>("PhotoObjectCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset>("ScannedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("TotalObjectCount")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobId");
+
+                    b.HasIndex("ScannedAtUtc");
+
+                    b.ToTable("R2StructureScans");
+                });
+
             modelBuilder.Entity("QuranAudioManager.Domain.RecitationFile", b =>
                 {
                     b.Property<long>("Id")
@@ -315,6 +365,16 @@ namespace QuranAudioManager.Persistence.Migrations
                         .HasForeignKey("JobId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Job");
+                });
+
+            modelBuilder.Entity("QuranAudioManager.Domain.R2StructureScan", b =>
+                {
+                    b.HasOne("QuranAudioManager.Domain.AppJob", "Job")
+                        .WithMany()
+                        .HasForeignKey("JobId")
+                        .OnDelete(DeleteBehavior.SetNull);
 
                     b.Navigation("Job");
                 });

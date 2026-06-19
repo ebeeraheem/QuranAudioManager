@@ -1,7 +1,10 @@
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using QuranAudioManager.Configuration;
 using QuranAudioManager.Domain;
 using QuranAudioManager.Persistence;
+using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
 
 namespace QuranAudioManager.AudioDownloads;
 
@@ -16,10 +19,12 @@ public static class DownloadEndpoints
             bool? includePartialRecitations,
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
+            IOptions<ConfigR2Options> r2Options,
             ILogger<DownloadEndpointLogCategory> logger,
             CancellationToken cancellationToken) => await QueueDownloadJobAsync(
                 dbContext,
                 backgroundJobClient,
+                r2Options.Value,
                 logger,
                 requestedReciterName: null,
                 includePartialRecitations: includePartialRecitations ?? false,
@@ -31,6 +36,7 @@ public static class DownloadEndpoints
             string normalizedName,
             QuranAudioManagerDbContext dbContext,
             IBackgroundJobClient backgroundJobClient,
+            IOptions<ConfigR2Options> r2Options,
             ILogger<DownloadEndpointLogCategory> logger,
             CancellationToken cancellationToken) =>
         {
@@ -59,6 +65,7 @@ public static class DownloadEndpoints
             return await QueueDownloadJobAsync(
                 dbContext,
                 backgroundJobClient,
+                r2Options.Value,
                 logger,
                 requestedReciterName,
                 includePartialRecitations: true,
@@ -74,11 +81,26 @@ public static class DownloadEndpoints
     private static async Task<IResult> QueueDownloadJobAsync(
         QuranAudioManagerDbContext dbContext,
         IBackgroundJobClient backgroundJobClient,
+        ConfigR2Options r2Options,
         ILogger<DownloadEndpointLogCategory> logger,
         string? requestedReciterName,
         bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
+        if (!IsR2Configured(r2Options))
+        {
+            logger.LogWarning(
+                "Download enqueue rejected because R2 configuration is incomplete. BucketConfigured: {BucketConfigured}; AccountConfigured: {AccountConfigured}; CredentialsConfigured: {CredentialsConfigured}.",
+                !string.IsNullOrWhiteSpace(r2Options.BucketName),
+                !string.IsNullOrWhiteSpace(r2Options.AccountId),
+                r2Options.HasCredentials);
+
+            return Results.ValidationProblem(new Dictionary<string, string[]>
+            {
+                ["R2"] = ["BucketName, AccountId, AccessKeyId, and SecretAccessKey must be configured before downloads can check live R2 state."]
+            });
+        }
+
         var job = new AppJob
         {
             Type = JobType.Download,
@@ -119,6 +141,13 @@ public static class DownloadEndpoints
             job.RequestedReciterName,
             job.IncludePartialRecitations
         });
+    }
+
+    private static bool IsR2Configured(ConfigR2Options options)
+    {
+        return !string.IsNullOrWhiteSpace(options.BucketName) &&
+            !string.IsNullOrWhiteSpace(options.AccountId) &&
+            options.HasCredentials;
     }
 }
 

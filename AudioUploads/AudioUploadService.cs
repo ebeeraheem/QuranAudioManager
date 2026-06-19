@@ -2,9 +2,11 @@ using Ebee.Cloudflare.R2;
 using Ebee.Cloudflare.R2.Objects.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.AudioValidation;
 using QuranAudioManager.Domain;
 using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
+using QuranAudioManager.R2;
 using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
 
 namespace QuranAudioManager.AudioUploads;
@@ -136,7 +138,8 @@ public sealed class AudioUploadService(
             join reciter in dbContext.Reciters.AsNoTracking()
                 on file.ReciterId equals reciter.Id
             where file.ValidationStatus == ValidationStatus.ValidMp3 &&
-                file.RemoteStatus == RemoteStatus.UploadReady &&
+                file.RemoteStatus != RemoteStatus.ExistsInR2 &&
+                file.RemoteStatus != RemoteStatus.Uploaded &&
                 file.LocalPath != null
             select new
             {
@@ -170,7 +173,7 @@ public sealed class AudioUploadService(
             candidates.Add(new UploadCandidate(
                 row.Id,
                 row.LocalPath,
-                BuildObjectKey(_options.KeyPrefix, row.NormalizedName, row.SurahNumber),
+                R2ObjectKeyBuilder.BuildAudioObjectKey(_options.AudioPrefix, row.NormalizedName, row.SurahNumber),
                 row.SurahNumber,
                 row.SurahName,
                 row.ReciterDisplayName,
@@ -238,13 +241,17 @@ public sealed class AudioUploadService(
                     cancellationToken);
             }
 
-            if (!Path.GetExtension(fileInfo.FullName).Equals(".mp3", StringComparison.OrdinalIgnoreCase))
+            var validationResult = await Mp3FileValidator.ValidateAsync(fileInfo.FullName, cancellationToken);
+            file.ValidationStatus = validationResult.Status;
+            file.LastValidatedAtUtc = DateTimeOffset.UtcNow;
+            if (validationResult.Status != ValidationStatus.ValidMp3)
             {
+                file.LocalPath = validationResult.LocalPath;
                 return await MarkUploadFailureAsync(
                     jobId,
                     file,
                     candidate,
-                    "Local file extension is not .mp3.",
+                    validationResult.ErrorMessage ?? $"Local file is not valid MP3: {validationResult.Status}.",
                     cancellationToken);
             }
 
@@ -390,7 +397,7 @@ public sealed class AudioUploadService(
             dbContext.RemoteObjects.Add(remoteObject);
         }
 
-        remoteObject.KeyPrefix = NormalizePrefix(_options.KeyPrefix);
+        remoteObject.KeyPrefix = R2ObjectKeyBuilder.NormalizePrefix(_options.AudioPrefix);
         remoteObject.ParsedReciterName = candidate.NormalizedReciterName;
         remoteObject.ParsedSurahNumber = candidate.SurahNumber;
         remoteObject.SizeBytes = uploadResult.SizeBytes;
@@ -398,20 +405,6 @@ public sealed class AudioUploadService(
         remoteObject.LastModifiedAtUtc = seenAtUtc;
         remoteObject.InventorySeenAtUtc = seenAtUtc;
         remoteObject.ParseStatus = ParseStatus.Parsed;
-    }
-
-    private static string BuildObjectKey(string prefix, string normalizedReciterName, int surahNumber)
-    {
-        var normalizedPrefix = NormalizePrefix(prefix);
-        var fileName = $"{surahNumber:000}.mp3";
-        return string.IsNullOrWhiteSpace(normalizedPrefix)
-            ? $"{normalizedReciterName}/{fileName}"
-            : $"{normalizedPrefix}/{normalizedReciterName}/{fileName}";
-    }
-
-    private static string NormalizePrefix(string prefix)
-    {
-        return prefix.Trim().Trim('/');
     }
 
     private sealed record UploadCandidate(

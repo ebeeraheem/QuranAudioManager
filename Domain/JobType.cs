@@ -7,5 +7,8 @@ public enum JobType
     Download,
     Validation,
     Upload,
-    R2Metadata
+    R2Metadata,
+    R2StructureScan,
+    R2ReciterDelete,
+    R2LegacyPrefixMove
 }

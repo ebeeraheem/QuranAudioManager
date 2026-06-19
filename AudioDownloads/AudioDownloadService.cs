@@ -1,24 +1,32 @@
 using System.Collections.Concurrent;
+using Ebee.Cloudflare.R2;
+using Ebee.Cloudflare.R2.Objects.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using QuranAudioManager.AudioValidation;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.Domain;
 using QuranAudioManager.Jobs;
 using QuranAudioManager.Persistence;
+using QuranAudioManager.R2;
 using QuranAudioManager.Storage;
+using ConfigR2Options = QuranAudioManager.Configuration.R2Options;
 
 namespace QuranAudioManager.AudioDownloads;
 
 public sealed class AudioDownloadService(
+    IR2Client r2Client,
     HttpClient httpClient,
     QuranAudioManagerDbContext dbContext,
     IServiceScopeFactory scopeFactory,
     ILocalStoragePaths storagePaths,
-    IOptions<QuranicAudioOptions> options,
+    IOptions<QuranicAudioOptions> quranicAudioOptions,
+    IOptions<ConfigR2Options> r2Options,
     BackgroundOperationThrottles throttles,
     ILogger<AudioDownloadService> logger)
 {
-    private readonly QuranicAudioOptions _options = options.Value;
+    private readonly QuranicAudioOptions _options = quranicAudioOptions.Value;
+    private readonly ConfigR2Options _r2Options = r2Options.Value;
 
     public async Task RunDownloadAsync(long jobId)
     {
@@ -138,31 +146,6 @@ public sealed class AudioDownloadService(
         bool includePartialRecitations,
         CancellationToken cancellationToken)
     {
-        var parsedRemoteObjects = await dbContext.RemoteObjects
-            .AsNoTracking()
-            .Where(remoteObject =>
-                remoteObject.ParseStatus == ParseStatus.Parsed &&
-                remoteObject.ParsedReciterName != null &&
-                remoteObject.ParsedSurahNumber != null)
-            .Select(remoteObject => new
-            {
-                remoteObject.ParsedReciterName,
-                remoteObject.ParsedSurahNumber
-            })
-            .ToListAsync(cancellationToken);
-
-        var remoteKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var remoteObject in parsedRemoteObjects)
-        {
-            if (string.IsNullOrWhiteSpace(remoteObject.ParsedReciterName) ||
-                remoteObject.ParsedSurahNumber is not { } surahNumber)
-            {
-                continue;
-            }
-
-            remoteKeys.Add(BuildRemoteLookupKey(remoteObject.ParsedReciterName, surahNumber));
-        }
-
         var catalogQuery =
             from file in dbContext.RecitationFiles
             join reciter in dbContext.Reciters
@@ -192,7 +175,11 @@ public sealed class AudioDownloadService(
         var candidates = new List<DownloadCandidate>();
         foreach (var row in catalogRows)
         {
-            var existsInR2 = remoteKeys.Contains(BuildRemoteLookupKey(row.NormalizedName, row.File.SurahNumber));
+            var objectKey = R2ObjectKeyBuilder.BuildAudioObjectKey(
+                _r2Options.AudioPrefix,
+                row.NormalizedName,
+                row.File.SurahNumber);
+            var existsInR2 = await RemoteObjectExistsAsync(objectKey, cancellationToken);
             row.File.RemoteStatus = existsInR2 ? RemoteStatus.ExistsInR2 : RemoteStatus.MissingFromR2;
 
             if (existsInR2)
@@ -208,7 +195,8 @@ public sealed class AudioDownloadService(
                 row.File.SurahNumber,
                 row.File.SurahName,
                 row.ReciterDisplayName,
-                row.NormalizedName));
+                row.NormalizedName,
+                objectKey));
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
@@ -422,7 +410,20 @@ public sealed class AudioDownloadService(
         file.LocalStatus = result.Status;
         file.LocalPath = result.LocalPath;
         file.ErrorMessage = result.ErrorMessage;
-        file.ValidationStatus = ValidationStatus.Pending;
+
+        if (result.Status is LocalFileStatus.Downloaded or LocalFileStatus.SkippedExisting &&
+            !string.IsNullOrWhiteSpace(result.LocalPath))
+        {
+            var validationResult = await Mp3FileValidator.ValidateAsync(result.LocalPath, cancellationToken);
+            file.LocalPath = validationResult.LocalPath;
+            file.ValidationStatus = validationResult.Status;
+            file.LastValidatedAtUtc = DateTimeOffset.UtcNow;
+            file.ErrorMessage = validationResult.ErrorMessage;
+        }
+        else
+        {
+            file.ValidationStatus = ValidationStatus.Pending;
+        }
 
         if (result.Status == LocalFileStatus.Downloaded)
         {
@@ -443,6 +444,19 @@ public sealed class AudioDownloadService(
         }
 
         await scopedDbContext.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<bool> RemoteObjectExistsAsync(string objectKey, CancellationToken cancellationToken)
+    {
+        var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
+        {
+            BucketName = _r2Options.BucketName,
+            Prefix = objectKey,
+            MaxKeys = 10
+        }, cancellationToken);
+
+        return response.Objects.Any(remoteObject =>
+            remoteObject.Key.Equals(objectKey, StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<bool> IsCancellationRequestedAsync(long jobId, CancellationToken cancellationToken)
@@ -467,11 +481,6 @@ public sealed class AudioDownloadService(
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    private static string BuildRemoteLookupKey(string normalizedReciterName, int surahNumber)
-    {
-        return $"{normalizedReciterName}|{surahNumber:D3}";
-    }
-
     private static void TryDeleteFile(string path)
     {
         try
@@ -494,7 +503,8 @@ public sealed class AudioDownloadService(
         int SurahNumber,
         string SurahName,
         string DisplayName,
-        string NormalizedReciterName);
+        string NormalizedReciterName,
+        string ObjectKey);
 
     private sealed record DownloadResult(
         long FileId,

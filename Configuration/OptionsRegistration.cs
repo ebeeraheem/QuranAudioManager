@@ -44,8 +44,16 @@ public static class OptionsRegistration
 
     private static bool ValidateR2Options(R2Options options)
     {
-        return !string.IsNullOrWhiteSpace(options.KeyPrefix) &&
-            !options.KeyPrefix.Contains('\\', StringComparison.Ordinal) &&
+        return IsSafeR2Path(options.AudioPrefix) &&
+            IsSafeR2Path(options.PhotosPrefix) &&
+            IsSafeR2Path(options.RecitersMetadataKey) &&
+            IsSafeR2Path(options.LegacyContentPrefix) &&
             options.UploadConcurrency > 0;
+    }
+
+    private static bool IsSafeR2Path(string value)
+    {
+        return !string.IsNullOrWhiteSpace(value) &&
+            !value.Contains('\\', StringComparison.Ordinal);
     }
 }

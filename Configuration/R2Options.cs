@@ -16,7 +16,13 @@ public sealed class R2Options
 
     public string ServiceUrl { get; init; } = string.Empty;
 
-    public string KeyPrefix { get; init; } = "quran";
+    public string AudioPrefix { get; init; } = "audio";
+
+    public string PhotosPrefix { get; init; } = "photos";
+
+    public string RecitersMetadataKey { get; init; } = "reciters.json";
+
+    public string LegacyContentPrefix { get; init; } = "quran";
 
     public int UploadConcurrency { get; init; } = 2;
 

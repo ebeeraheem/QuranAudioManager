@@ -38,7 +38,7 @@ public sealed class R2InventoryService(
             "R2 inventory job {JobId} started. Bucket: {BucketName}; Prefix: {KeyPrefix}.",
             jobId,
             _options.BucketName,
-            _options.KeyPrefix);
+            _options.AudioPrefix);
         
         dbContext.JobEvents.Add(new JobEvent
         {
@@ -131,7 +131,7 @@ public sealed class R2InventoryService(
             var response = await r2Client.ListObjectsAsync(new R2ListObjectsRequest
             {
                 BucketName = _options.BucketName,
-                Prefix = BuildListPrefix(_options.KeyPrefix),
+                Prefix = R2ObjectKeyBuilder.BuildListPrefix(_options.AudioPrefix),
                 MaxKeys = 1000,
                 ContinuationToken = continuationToken
             }, cancellationToken);
@@ -170,7 +170,7 @@ public sealed class R2InventoryService(
         {
             BucketName = _options.BucketName,
             Key = listedObject.Key,
-            KeyPrefix = NormalizePrefix(_options.KeyPrefix),
+            KeyPrefix = R2ObjectKeyBuilder.NormalizePrefix(_options.AudioPrefix),
             SizeBytes = listedObject.Size ?? 0,
             ETag = listedObject.ETag,
             LastModifiedAtUtc = listedObject.LastModified,
@@ -183,7 +183,7 @@ public sealed class R2InventoryService(
 
     private void ApplyKeyParse(RemoteObject remoteObject)
     {
-        var prefix = NormalizePrefix(_options.KeyPrefix);
+        var prefix = R2ObjectKeyBuilder.NormalizePrefix(_options.AudioPrefix);
         var expectedPrefix = string.IsNullOrWhiteSpace(prefix) ? string.Empty : $"{prefix}/";
 
         if (!string.IsNullOrWhiteSpace(expectedPrefix) &&
@@ -238,14 +238,4 @@ public sealed class R2InventoryService(
         existing.ParseStatus = current.ParseStatus;
     }
 
-    private static string BuildListPrefix(string prefix)
-    {
-        var normalized = NormalizePrefix(prefix);
-        return string.IsNullOrWhiteSpace(normalized) ? string.Empty : $"{normalized}/";
-    }
-
-    private static string NormalizePrefix(string prefix)
-    {
-        return prefix.Trim().Trim('/');
-    }
 }

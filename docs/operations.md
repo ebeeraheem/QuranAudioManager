@@ -16,7 +16,10 @@ Main settings:
 - `ConnectionStrings:QuranAudioManager`
 - `Storage:DataRoot`
 - `Storage:AudioRoot`
-- `R2:KeyPrefix`
+- `R2:AudioPrefix`
+- `R2:PhotosPrefix`
+- `R2:RecitersMetadataKey`
+- `R2:LegacyContentPrefix`
 - `R2:UploadConcurrency`
 - `QuranicAudio:*`
 
@@ -29,14 +32,24 @@ Do not call `MigrateAsync()`, `Migrate()`, `EnsureCreated()`, or similar startup
 ## Workflow
 
 1. `POST /api/catalog/sync`
-2. `GET /api/catalog/reciters`
-3. `POST /api/downloads`
-4. `POST /api/uploads`
-5. `POST /api/r2/metadata/reciters`
+2. `GET /api/catalog/summary`
+3. `GET /api/catalog/reciters`
+4. `POST /api/downloads`
+5. `POST /api/uploads`
+6. `POST /api/r2/metadata/reciters`
 
 Use `GET /api/jobs/{jobId}` for any job status. Use `GET /api/jobs`, `GET /api/jobs/running`, and `POST /api/jobs/{jobId}/stop` to list, inspect, and cooperatively stop jobs.
 
 By default, `POST /api/downloads` and `POST /api/uploads` only process complete 114-surah recitations. Pass `includePartialRecitations=true` to include partial recitations. Reciter-specific routes process the requested reciter.
+
+## R2 Structure And Maintenance
+
+- `POST /api/r2/structure/scan` queues a live full-bucket scan.
+- `GET /api/r2/structure/latest` returns the latest stored result from a completed live scan.
+- `POST /api/r2/maintenance/move-from-legacy-prefix` dry-runs the one-time move from `quran/` into root `audio/`, `photos/`, and `reciters.json`.
+- `POST /api/r2/maintenance/move-from-legacy-prefix?dryRun=false` queues the one-time move job.
+- `DELETE /api/r2/reciters/{normalizedName}?dryRun=true` previews live audio, photos, and metadata changes for a reciter delete.
+- `DELETE /api/r2/reciters/{normalizedName}` queues deletion of a reciter's R2 audio, photos, and metadata entry.
 
 ## R2 Reciters Metadata
 
@@ -46,7 +59,7 @@ The operation:
 
 - Fetches the current `reciters.json` directly from R2.
 - Saves its original bytes under `data/reciters-json-backups/`.
-- Lists live R2 objects and identifies reciter folders containing every canonical file from `001.mp3` through `114.mp3`.
+- Lists live R2 objects under `R2:AudioPrefix` and identifies reciter folders containing every canonical file from `001.mp3` through `114.mp3`.
 - Preserves all existing reciter entries and appends newly complete reciters.
 - Uses the catalog database only to resolve display names for new entries. Missing names fall back to a title-cased folder ID and produce a warning log.
 - Sets `photo_url` to `null` only for new entries.
