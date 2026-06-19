@@ -1,7 +1,6 @@
 using System.Text.Json.Serialization;
 using Hangfire;
 using QuranAudioManager.AudioUploads;
-using QuranAudioManager.AudioValidation;
 using QuranAudioManager.Catalog;
 using QuranAudioManager.Configuration;
 using QuranAudioManager.AudioDownloads;
@@ -40,7 +39,6 @@ try
     builder.Services.AddQuranAudioManagerR2(builder.Configuration);
     builder.Services.AddQuranAudioManagerCatalog();
     builder.Services.AddQuranAudioManagerDownloads();
-    builder.Services.AddQuranAudioManagerValidation();
     builder.Services.AddQuranAudioManagerUploads();
 
     var app = builder.Build();

@@ -21,7 +21,6 @@ public static class R2Registration
             r2.EndpointUrl = options.ServiceUrl;
         });
 
-        services.AddScoped<R2InventoryService>();
         services.AddScoped<R2RecitersMetadataService>();
         services.AddScoped<R2StructureService>();
         services.AddScoped<R2ReciterDeletionService>();

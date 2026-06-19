@@ -9,8 +9,6 @@ public sealed class QuranAudioManagerDbContext(DbContextOptions<QuranAudioManage
 
     public DbSet<RecitationFile> RecitationFiles => Set<RecitationFile>();
 
-    public DbSet<RemoteObject> RemoteObjects => Set<RemoteObject>();
-
     public DbSet<AppJob> Jobs => Set<AppJob>();
 
     public DbSet<JobEvent> JobEvents => Set<JobEvent>();
@@ -51,19 +49,6 @@ public sealed class QuranAudioManagerDbContext(DbContextOptions<QuranAudioManage
                 .WithMany(reciter => reciter.Files)
                 .HasForeignKey(file => file.ReciterId)
                 .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<RemoteObject>(entity =>
-        {
-            entity.HasIndex(remoteObject => new { remoteObject.BucketName, remoteObject.Key })
-                .IsUnique();
-
-            entity.Property(remoteObject => remoteObject.BucketName).HasMaxLength(256);
-            entity.Property(remoteObject => remoteObject.Key).HasMaxLength(1024);
-            entity.Property(remoteObject => remoteObject.KeyPrefix).HasMaxLength(128);
-            entity.Property(remoteObject => remoteObject.ParsedReciterName).HasMaxLength(256);
-            entity.Property(remoteObject => remoteObject.ETag).HasMaxLength(256);
-            entity.Property(remoteObject => remoteObject.ParseStatus).HasConversion<string>().HasMaxLength(64);
         });
 
         modelBuilder.Entity<AppJob>(entity =>

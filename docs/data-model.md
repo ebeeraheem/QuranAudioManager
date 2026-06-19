@@ -6,7 +6,6 @@ SQL Server stores workflow state. Large audio files stay on disk under `data/aud
 
 - `Reciters`: QuranicAudio reciter collections and normalized names.
 - `RecitationFiles`: discovered source files, local path/status, validation status, remote status, timestamps, and last error.
-- `RemoteObjects`: latest known R2 object metadata and parsed key details.
 - `R2StructureScans`: stored JSON snapshots from completed live R2 bucket scans.
 - `Jobs`: app-level job summaries linked to Hangfire job IDs, including partial-recitation selection and cancellation requests.
 - `JobEvents`: durable workflow events for API review.
@@ -41,12 +40,14 @@ SQL Server stores workflow state. Large audio files stay on disk under `data/aud
 
 `JobType`:
 
-- `R2Inventory`
 - `CatalogSync`
 - `Download`
-- `Validation`
 - `Upload`
 - `R2Metadata`
 - `R2StructureScan`
 - `R2ReciterDelete`
-- `R2LegacyPrefixMove`
+
+History-only job types retained for old rows:
+
+- `R2Inventory`
+- `Validation`

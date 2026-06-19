@@ -14,4 +14,3 @@ Long-running write operations use Hangfire. Job status reads and cancellation re
 - [Architecture](architecture.md)
 - [Data Model](data-model.md)
 - [Operations](operations.md)
-- [Phase Status](phase-plan.md)

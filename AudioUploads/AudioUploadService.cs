@@ -208,7 +208,6 @@ public sealed class AudioUploadService(
             {
                 file.RemoteStatus = RemoteStatus.ExistsInR2;
                 file.ErrorMessage = null;
-                await UpsertRemoteObjectAsync(candidate, existingObject, DateTimeOffset.UtcNow, cancellationToken);
                 await dbContext.SaveChangesAsync(cancellationToken);
 
                 logger.LogInformation(
@@ -267,12 +266,6 @@ public sealed class AudioUploadService(
             file.RemoteStatus = RemoteStatus.Uploaded;
             file.LastUploadedAtUtc = uploadedAtUtc;
             file.ErrorMessage = null;
-
-            await UpsertRemoteObjectAsync(
-                candidate,
-                new RemoteObjectUploadResult(response.ETag, fileInfo.Length),
-                uploadedAtUtc,
-                cancellationToken);
 
             await dbContext.SaveChangesAsync(cancellationToken);
 
@@ -361,52 +354,6 @@ public sealed class AudioUploadService(
             remoteObject.Key.Equals(objectKey, StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task UpsertRemoteObjectAsync(
-        UploadCandidate candidate,
-        R2ObjectInfoResponse existingObject,
-        DateTimeOffset seenAtUtc,
-        CancellationToken cancellationToken)
-    {
-        await UpsertRemoteObjectAsync(
-            candidate,
-            new RemoteObjectUploadResult(existingObject.ETag, existingObject.Size ?? 0),
-            seenAtUtc,
-            cancellationToken);
-    }
-
-    private async Task UpsertRemoteObjectAsync(
-        UploadCandidate candidate,
-        RemoteObjectUploadResult uploadResult,
-        DateTimeOffset seenAtUtc,
-        CancellationToken cancellationToken)
-    {
-        var remoteObject = await dbContext.RemoteObjects
-            .FirstOrDefaultAsync(remoteObject =>
-                remoteObject.BucketName == _options.BucketName &&
-                remoteObject.Key == candidate.ObjectKey,
-                cancellationToken);
-
-        if (remoteObject is null)
-        {
-            remoteObject = new RemoteObject
-            {
-                BucketName = _options.BucketName,
-                Key = candidate.ObjectKey
-            };
-
-            dbContext.RemoteObjects.Add(remoteObject);
-        }
-
-        remoteObject.KeyPrefix = R2ObjectKeyBuilder.NormalizePrefix(_options.AudioPrefix);
-        remoteObject.ParsedReciterName = candidate.NormalizedReciterName;
-        remoteObject.ParsedSurahNumber = candidate.SurahNumber;
-        remoteObject.SizeBytes = uploadResult.SizeBytes;
-        remoteObject.ETag = uploadResult.ETag;
-        remoteObject.LastModifiedAtUtc = seenAtUtc;
-        remoteObject.InventorySeenAtUtc = seenAtUtc;
-        remoteObject.ParseStatus = ParseStatus.Parsed;
-    }
-
     private sealed record UploadCandidate(
         long FileId,
         string LocalPath,
@@ -427,6 +374,4 @@ public sealed class AudioUploadService(
         public static UploadResult Failed(string errorMessage) =>
             new(RemoteStatus.UploadFailed, errorMessage);
     }
-
-    private sealed record RemoteObjectUploadResult(string? ETag, long SizeBytes);
 }
