@@ -50,12 +50,28 @@ Accept: application/json
 
 ###
 
-POST {{QuranAudioManager_HostAddress}}/api/r2/maintenance/move-from-legacy-prefix
+DELETE {{QuranAudioManager_HostAddress}}/api/r2/reciters/example-normalized-name?dryRun=true
 Accept: application/json
 
 ###
 
-DELETE {{QuranAudioManager_HostAddress}}/api/r2/reciters/example-normalized-name?dryRun=true
-Accept: application/json
+POST {{QuranAudioManager_HostAddress}}/api/reciters/example-normalized-name/local-audio/import
+Content-Type: application/json
+
+{
+  "displayName": "Example Normalized Name"
+}
+
+###
+
+POST {{QuranAudioManager_HostAddress}}/api/r2/reciters/example-normalized-name/photo
+Content-Type: multipart/form-data; boundary=photo-upload
+
+--photo-upload
+Content-Disposition: form-data; name="file"; filename="example-normalized-name.jpg"
+Content-Type: image/jpeg
+
+< ./data/photos/example-normalized-name.jpg
+--photo-upload--
 
 ###

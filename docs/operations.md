@@ -19,7 +19,7 @@ Main settings:
 - `R2:AudioPrefix`
 - `R2:PhotosPrefix`
 - `R2:RecitersMetadataKey`
-- `R2:LegacyContentPrefix`
+- `R2:PublicBaseUrl`
 - `R2:UploadConcurrency`
 - `QuranicAudio:*`
 
@@ -42,14 +42,15 @@ Use `GET /api/jobs/{jobId}` for any job status. Use `GET /api/jobs`, `GET /api/j
 
 By default, `POST /api/downloads` and `POST /api/uploads` only process complete 114-surah recitations. Pass `includePartialRecitations=true` to include partial recitations. Reciter-specific routes process the requested reciter.
 
-## R2 Structure And Maintenance
+## R2 Structure And Content
 
 - `POST /api/r2/structure/scan` queues a live full-bucket scan.
-- `GET /api/r2/structure/latest` returns the latest stored result from a completed live scan.
-- `POST /api/r2/maintenance/move-from-legacy-prefix` dry-runs the one-time move from `quran/` into root `audio/`, `photos/`, and `reciters.json`.
-- `POST /api/r2/maintenance/move-from-legacy-prefix?dryRun=false` queues the one-time move job.
+- `GET /api/r2/structure/latest` returns the latest stored compact reciter-level result from a completed live scan.
 - `DELETE /api/r2/reciters/{normalizedName}?dryRun=true` previews live audio, photos, and metadata changes for a reciter delete.
 - `DELETE /api/r2/reciters/{normalizedName}` queues deletion of a reciter's R2 audio, photos, and metadata entry.
+- `POST /api/r2/reciters/{normalizedName}/photo` uploads a reciter photo and updates `reciters.json`.
+- `POST /api/reciters/{normalizedName}/local-audio/import` dry-runs local manual audio import.
+- `POST /api/reciters/{normalizedName}/local-audio/import?dryRun=false` imports local manual audio after safe mapping.
 
 ## R2 Reciters Metadata
 

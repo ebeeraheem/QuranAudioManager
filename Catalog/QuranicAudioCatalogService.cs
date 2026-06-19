@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Net;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Collections.Concurrent;
 using HtmlAgilityPack;
@@ -209,7 +207,7 @@ public sealed partial class QuranicAudioCatalogService(
         return new DiscoveredReciterCatalog(
             discoveredReciter.SourceSiteId,
             displayName,
-            NormalizeDisplayName(displayName),
+            ReciterNameNormalizer.Normalize(displayName),
             BuildAbsoluteUri(discoveredReciter.SourcePagePath).ToString(),
             files);
     }
@@ -400,36 +398,6 @@ public sealed partial class QuranicAudioCatalogService(
     private static string CleanText(string? text)
     {
         return WebUtility.HtmlDecode(text ?? string.Empty).Trim();
-    }
-
-    private static string NormalizeDisplayName(string displayName)
-    {
-        var normalized = displayName.Normalize(NormalizationForm.FormD);
-        var builder = new StringBuilder(normalized.Length);
-        var previousWasSeparator = false;
-
-        foreach (var character in normalized)
-        {
-            var category = CharUnicodeInfo.GetUnicodeCategory(character);
-            if (category == UnicodeCategory.NonSpacingMark)
-            {
-                continue;
-            }
-
-            if (char.IsLetterOrDigit(character))
-            {
-                builder.Append(char.ToLowerInvariant(character));
-                previousWasSeparator = false;
-                continue;
-            }
-
-            if (previousWasSeparator) continue;
-            
-            builder.Append('-');
-            previousWasSeparator = true;
-        }
-
-        return builder.ToString().Trim('-');
     }
 
     [GeneratedRegex(@"^/quran/(?<id>\d+)/?$", RegexOptions.IgnoreCase)]

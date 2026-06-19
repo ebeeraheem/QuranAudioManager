@@ -97,6 +97,63 @@ public static class R2ReciterEndpoints
         .WithName("DeleteR2Reciter")
         .WithSummary("Dry-runs or queues deletion of one reciter's live R2 audio, photos, and metadata entry.");
 
+        group.MapPost("/{normalizedName}/photo", async (
+            string normalizedName,
+            IFormFile file,
+            R2ReciterPhotoService photoService,
+            IOptions<R2Options> r2Options,
+            CancellationToken cancellationToken) =>
+        {
+            if (!IsR2Configured(r2Options.Value))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["R2"] = ["BucketName, AccountId, AccessKeyId, and SecretAccessKey must be configured before photos can be uploaded."]
+                });
+            }
+
+            if (string.IsNullOrWhiteSpace(r2Options.Value.PublicBaseUrl))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["R2:PublicBaseUrl"] = ["PublicBaseUrl must be configured before photos can be uploaded."]
+                });
+            }
+
+            var requestedName = normalizedName.Trim();
+            if (string.IsNullOrWhiteSpace(requestedName))
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["normalizedName"] = ["A normalized reciter name is required."]
+                });
+            }
+
+            if (file.Length == 0)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["file"] = ["A non-empty image file is required."]
+                });
+            }
+
+            try
+            {
+                var result = await photoService.UpdatePhotoAsync(requestedName, file, cancellationToken);
+                return result is null ? Results.NotFound() : Results.Ok(result);
+            }
+            catch (InvalidDataException exception)
+            {
+                return Results.ValidationProblem(new Dictionary<string, string[]>
+                {
+                    ["file"] = [exception.Message]
+                });
+            }
+        })
+        .DisableAntiforgery()
+        .WithName("UploadR2ReciterPhoto")
+        .WithSummary("Uploads one reciter photo to R2 and updates reciters.json.");
+
         return endpoints;
     }
 

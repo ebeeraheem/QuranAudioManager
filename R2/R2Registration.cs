@@ -25,7 +25,7 @@ public static class R2Registration
         services.AddScoped<R2RecitersMetadataService>();
         services.AddScoped<R2StructureService>();
         services.AddScoped<R2ReciterDeletionService>();
-        services.AddScoped<R2LegacyPrefixMoveService>();
+        services.AddScoped<R2ReciterPhotoService>();
 
         return services;
     }

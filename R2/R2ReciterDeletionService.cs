@@ -246,10 +246,7 @@ public sealed class R2ReciterDeletionService(
             return candidate;
         }
 
-        var legacyPhotosPrefix = $"{R2ObjectKeyBuilder.BuildListPrefix(_options.LegacyContentPrefix)}_photos/";
-        return candidate.StartsWith(legacyPhotosPrefix, StringComparison.OrdinalIgnoreCase)
-            ? $"{photosPrefix}{candidate[legacyPhotosPrefix.Length..]}"
-            : null;
+        return null;
     }
 
     private async Task<byte[]> DownloadMetadataAsync(CancellationToken cancellationToken)

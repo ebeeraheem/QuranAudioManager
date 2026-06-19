@@ -146,9 +146,6 @@ namespace QuranAudioManager.Persistence.Migrations
                     b.Property<long?>("JobId")
                         .HasColumnType("bigint");
 
-                    b.Property<int>("LegacyObjectCount")
-                        .HasColumnType("int");
-
                     b.Property<int>("MetadataObjectCount")
                         .HasColumnType("int");
 

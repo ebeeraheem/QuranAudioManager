@@ -47,7 +47,6 @@ public static class OptionsRegistration
         return IsSafeR2Path(options.AudioPrefix) &&
             IsSafeR2Path(options.PhotosPrefix) &&
             IsSafeR2Path(options.RecitersMetadataKey) &&
-            IsSafeR2Path(options.LegacyContentPrefix) &&
             options.UploadConcurrency > 0;
     }
 

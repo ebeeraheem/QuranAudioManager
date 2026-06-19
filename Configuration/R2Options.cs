@@ -22,7 +22,7 @@ public sealed class R2Options
 
     public string RecitersMetadataKey { get; init; } = "reciters.json";
 
-    public string LegacyContentPrefix { get; init; } = "quran";
+    public string PublicBaseUrl { get; init; } = string.Empty;
 
     public int UploadConcurrency { get; init; } = 2;
 

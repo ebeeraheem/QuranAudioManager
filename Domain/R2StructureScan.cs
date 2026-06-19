@@ -20,8 +20,6 @@ public sealed class R2StructureScan
 
     public int PhotoObjectCount { get; set; }
 
-    public int LegacyObjectCount { get; set; }
-
     public int OtherObjectCount { get; set; }
 
     public string ResultJson { get; set; } = string.Empty;

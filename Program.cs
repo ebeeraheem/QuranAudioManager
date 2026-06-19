@@ -77,7 +77,6 @@ try
     app.MapR2MetadataEndpoints();
     app.MapR2StructureEndpoints();
     app.MapR2ReciterEndpoints();
-    app.MapR2MaintenanceEndpoints();
     app.MapCatalogEndpoints();
     app.MapDownloadEndpoints();
     app.MapUploadEndpoints();

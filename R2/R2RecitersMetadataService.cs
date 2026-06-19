@@ -99,7 +99,6 @@ public sealed class R2RecitersMetadataService(
             var reciters = GetReciters(document, _options.RecitersMetadataKey);
             var existingIds = GetExistingIds(reciters, _options.RecitersMetadataKey);
             var backupPath = await BackUpOriginalAsync(originalBytes, cancellationToken);
-            NormalizeLegacyPhotoUrls(reciters, _options.LegacyContentPrefix, _options.PhotosPrefix);
             var completeReciters = await ListCompleteRecitersAsync(cancellationToken);
             var newReciters = completeReciters
                 .Where(reciter => !existingIds.Contains(reciter.Id))
@@ -212,31 +211,6 @@ public sealed class R2RecitersMetadataService(
         }
 
         return ids;
-    }
-
-    private static void NormalizeLegacyPhotoUrls(
-        JsonArray reciters,
-        string legacyContentPrefix,
-        string photosPrefix)
-    {
-        var legacySegment = $"/{R2ObjectKeyBuilder.NormalizePrefix(legacyContentPrefix)}/_photos/";
-        var photosSegment = $"/{R2ObjectKeyBuilder.NormalizePrefix(photosPrefix)}/";
-
-        foreach (var node in reciters)
-        {
-            if (node is not JsonObject reciter ||
-                reciter["photo_url"] is not JsonValue photoUrlValue ||
-                !photoUrlValue.TryGetValue<string>(out var photoUrl) ||
-                string.IsNullOrWhiteSpace(photoUrl))
-            {
-                continue;
-            }
-
-            if (photoUrl.Contains(legacySegment, StringComparison.OrdinalIgnoreCase))
-            {
-                reciter["photo_url"] = photoUrl.Replace(legacySegment, photosSegment, StringComparison.OrdinalIgnoreCase);
-            }
-        }
     }
 
     private async Task<string> BackUpOriginalAsync(byte[] originalBytes, CancellationToken cancellationToken)
